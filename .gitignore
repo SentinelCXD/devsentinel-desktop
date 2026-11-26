@@ -12,3 +12,9 @@ backend/fault_lab/tickets/
 
 # demo
 demo.py    
+
+AI_AGENT_STUDY_PLAN.md
+
+# 个人 Python / Agent 学习复测
+/backend/practice_agent_retest.py
+/backend/tests/test_practice_agent_retest.py
