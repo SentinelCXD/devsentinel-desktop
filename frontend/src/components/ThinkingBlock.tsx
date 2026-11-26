@@ -2,12 +2,14 @@
 export default function ThinkingBlock({ thinking }: { thinking: string }) {
   if (!thinking) return null;
   return (
-    <details className="group bg-slate-900/80 border border-slate-800 border-l-2 border-l-violet-500/60 rounded-xl px-5 py-4 text-sm">
-      <summary className="text-violet-300/80 text-xs font-semibold cursor-pointer select-none list-none flex items-center gap-2">
-        <span className="transition-transform group-open:rotate-90">▸</span>
+    <details className="group rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-4 py-3 text-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-zinc-400 select-none hover:text-zinc-200">
+        <span className="text-zinc-600 transition-transform group-open:rotate-90">›</span>
         思考过程
       </summary>
-      <p className="mt-3 text-slate-300/90 whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">{thinking}</p>
+      <p className="mt-3 max-h-72 overflow-y-auto border-l border-violet-500/40 pl-3 text-[13px] leading-6 whitespace-pre-wrap text-zinc-400">
+        {thinking}
+      </p>
     </details>
   );
 }

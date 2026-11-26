@@ -8,32 +8,42 @@ export default function OutputPanel({ output, loading, streamMode, usage }: {
   streamMode: boolean;
   usage: Usage | null;
 }) {
-  return (
-    <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800/80 bg-slate-900/60">
-        <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${loading ? 'bg-sky-400 animate-pulse' : output ? 'bg-emerald-500' : 'bg-slate-600'}`} />
-          <span className="text-xs text-slate-400 font-medium">
-            {loading ? 'Agent 排查中…' : output ? '排查结果' : '输出面板'}
-          </span>
+  // 空闲且无内容：只给一个轻量的空态提示，不画大面积空框
+  if (!output && !loading) {
+    return (
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 py-16 text-center">
+        <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-full bg-zinc-900 ring-1 ring-zinc-800">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 text-zinc-500" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
         </div>
-        <span className="text-[10px] text-slate-600 font-mono">{streamMode ? 'SSE · stream' : 'HTTP · json'}</span>
+        <p className="text-sm text-zinc-400">输入故障描述，发起诊断</p>
+        <p className="mt-1 text-xs text-zinc-600">Agent 会读日志、搜代码、查 git 变更定位根因</p>
       </div>
-      <div className="p-5 min-h-60 font-mono text-sm leading-relaxed whitespace-pre-wrap text-slate-200">
+    );
+  }
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/40">
+      <div className="flex items-center justify-between px-5 pt-4">
+        <div className="flex items-center gap-2">
+          <span className={`h-1.5 w-1.5 rounded-full ${loading ? 'animate-pulse bg-sky-400' : 'bg-emerald-500'}`} />
+          <span className="text-xs font-medium text-zinc-400">{loading ? 'Agent 排查中…' : '排查结果'}</span>
+        </div>
+        <span className="font-mono text-[10px] text-zinc-600">{streamMode ? 'SSE · stream' : 'HTTP · json'}</span>
+      </div>
+      <div className="min-h-40 px-5 py-4 text-sm leading-7 whitespace-pre-wrap text-zinc-200">
         {output || (
-          <span className="text-slate-600">
-            {loading
-              ? (streamMode ? '正在接收响应…' : '模型生成中，请稍候…')
-              : '输入故障描述，发起诊断'}
-          </span>
+          <span className="text-zinc-600">{streamMode ? '正在接收响应…' : '模型生成中，请稍候…'}</span>
         )}
-        {loading && output && <span className="inline-block w-2 h-4 ml-0.5 bg-sky-400/80 animate-pulse align-text-bottom" />}
+        {loading && output && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-sky-400/80 align-text-bottom" />}
       </div>
       {usage && (
-        <div className="px-5 py-3 border-t border-slate-800/80">
+        <div className="border-t border-zinc-800/70 px-5 py-3">
           <UsageChips usage={usage} />
         </div>
       )}
-    </div>
+    </section>
   );
 }

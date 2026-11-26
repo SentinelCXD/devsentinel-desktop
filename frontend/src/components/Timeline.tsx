@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import type { TimelineStep, ToolItem, ToolStatus } from '../timeline';
 
-const TOOL_STATUS: Record<ToolStatus, { dot: string; text: string }> = {
-  running: { dot: 'bg-sky-400 animate-pulse', text: '执行中' },
-  awaiting_approval: { dot: 'bg-amber-400 animate-pulse', text: '待审批' },
-  done: { dot: 'bg-emerald-500', text: '完成' },
-  error: { dot: 'bg-red-500', text: '失败' },
-  cancelled: { dot: 'bg-slate-500', text: '已取消' },
+const TOOL_STATUS: Record<ToolStatus, { dot: string; text: string; textCls: string }> = {
+  running: { dot: 'bg-sky-400 animate-pulse', text: '执行中', textCls: 'text-sky-400/80' },
+  awaiting_approval: { dot: 'bg-amber-400 animate-pulse', text: '待审批', textCls: 'text-amber-400' },
+  done: { dot: 'bg-emerald-500', text: '完成', textCls: 'text-zinc-500' },
+  error: { dot: 'bg-red-500', text: '失败', textCls: 'text-red-400' },
+  cancelled: { dot: 'bg-zinc-600', text: '已取消', textCls: 'text-zinc-600' },
 };
 
 // 参数是 JSON 字符串就格式化成多行，解析失败（模型给了非法 JSON）原样展示
@@ -20,25 +20,27 @@ function prettyArgs(args: string): string {
 
 const formatDuration = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
 
+const codeBlock = 'whitespace-pre-wrap rounded-lg bg-zinc-950/80 p-3 font-mono text-[11px] leading-5 ring-1 ring-zinc-800/80';
+
 function ToolRow({ tool }: { tool: ToolItem }) {
   const st = TOOL_STATUS[tool.status];
   return (
-    <details className="group rounded-lg bg-slate-950/70 border border-slate-800">
-      <summary className="flex items-center gap-2 px-3 py-2 cursor-pointer select-none list-none text-xs">
-        <span className="text-slate-500 transition-transform group-open:rotate-90">▸</span>
-        <span className={`w-1.5 h-1.5 rounded-full ${st.dot}`} />
-        <span className="font-mono text-amber-300/90">{tool.name}</span>
-        <span className="text-slate-500 ml-auto">{st.text}</span>
+    <details className="group rounded-lg border border-zinc-800/80 bg-zinc-900/60 transition open:bg-zinc-900">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2 text-xs select-none">
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${st.dot}`} />
+        <span className="font-mono text-zinc-200">{tool.name}</span>
+        <span className={`ml-auto ${st.textCls}`}>{st.text}</span>
+        <span className="text-zinc-600 transition-transform group-open:rotate-90">›</span>
       </summary>
-      <div className="px-3 pb-3 space-y-2 text-xs font-mono">
+      <div className="space-y-2.5 px-3 pb-3">
         <div>
-          <div className="text-slate-500 mb-1">参数</div>
-          <pre className="whitespace-pre-wrap text-slate-300 bg-slate-900 rounded p-2">{prettyArgs(tool.args)}</pre>
+          <div className="mb-1 text-[11px] text-zinc-500">参数</div>
+          <pre className={`${codeBlock} text-zinc-300`}>{prettyArgs(tool.args)}</pre>
         </div>
         {tool.result !== undefined && (
           <div>
-            <div className="text-slate-500 mb-1">结果</div>
-            <pre className={`whitespace-pre-wrap rounded p-2 max-h-64 overflow-y-auto bg-slate-900 ${tool.status === 'error' ? 'text-red-300' : 'text-slate-300'}`}>
+            <div className="mb-1 text-[11px] text-zinc-500">结果</div>
+            <pre className={`${codeBlock} max-h-64 overflow-y-auto ${tool.status === 'error' ? 'text-red-300' : 'text-zinc-300'}`}>
               {tool.result}
             </pre>
           </div>
@@ -58,45 +60,42 @@ function StepItem({ step, index, isLast }: { step: TimelineStep; index: number; 
   const hasBody = step.thought || step.tools.length > 0 || step.outputs.length > 0 || isAnswerRound;
 
   return (
-    <li className="relative pl-7">
+    <li className="relative pb-4 pl-8 last:pb-0">
       {/* 竖线：连到下一步，最后一步不画 */}
-      {!isLast && <span className="absolute left-[7px] top-5 bottom-0 w-px bg-slate-700" />}
+      {!isLast && <span className="absolute top-6 bottom-0 left-[9px] w-px bg-zinc-800" />}
       <span
-        className={`absolute left-0 top-1.5 w-3.5 h-3.5 rounded-full border-2 ${
-          running ? 'border-sky-400 bg-sky-400/30 animate-pulse' : 'border-emerald-500 bg-emerald-500/20'
+        className={`absolute top-0.5 left-0 flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10px] ring-1 ${
+          running ? 'bg-sky-500/10 text-sky-300 ring-sky-500/50' : 'bg-zinc-900 text-zinc-500 ring-zinc-700'
         }`}
-      />
+      >
+        {running ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" /> : index + 1}
+      </span>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         disabled={!hasBody}
-        className="flex w-full items-center gap-2 text-left text-sm disabled:cursor-default"
+        className="flex w-full items-center gap-2 py-0.5 text-left text-sm disabled:cursor-default"
       >
-        <span className="text-slate-500 text-xs">#{index + 1}</span>
-        <span className="font-medium text-slate-200">{step.label}</span>
-        {step.tools.length > 0 && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">{step.tools.length} 次工具调用</span>
-        )}
+        <span className="font-medium text-zinc-200">{step.label}</span>
+        {step.tools.length > 0 && <span className="text-[11px] text-zinc-500">· {step.tools.length} 次工具调用</span>}
         {isAnswerRound && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300/90">给出结论</span>
+          <span className="rounded px-1.5 py-0.5 text-[10px] text-emerald-300/90 ring-1 ring-emerald-500/30">给出结论</span>
         )}
-        <span className="ml-auto text-xs text-slate-500">{running ? '进行中…' : duration}</span>
-        {hasBody && <span className={`text-slate-500 text-xs transition-transform ${open ? 'rotate-90' : ''}`}>▸</span>}
+        <span className="ml-auto font-mono text-[11px] text-zinc-600 tabular-nums">{running ? '进行中…' : duration}</span>
+        {hasBody && <span className={`text-zinc-600 transition-transform ${open ? 'rotate-90' : ''}`}>›</span>}
       </button>
 
       {open && hasBody && (
-        <div className="mt-2 mb-4 space-y-2">
+        <div className="mt-2 space-y-2">
           {step.thought && (
-            <p className="text-xs text-violet-300/80 whitespace-pre-wrap border-l-2 border-violet-500/50 pl-3">{step.thought}</p>
+            <p className="border-l border-violet-500/40 pl-3 text-xs leading-5 whitespace-pre-wrap text-zinc-400">{step.thought}</p>
           )}
-          {isAnswerRound && (
-            <p className="text-xs text-slate-500">模型本轮未调用工具，直接生成最终答复（见下方输出面板）</p>
-          )}
+          {isAnswerRound && <p className="text-xs text-zinc-500">模型本轮未调用工具，直接生成最终答复（见下方输出面板）</p>}
           {step.tools.map((tool, i) => (
             <ToolRow key={tool.id ?? i} tool={tool} />
           ))}
           {step.outputs.map((data, i) => (
-            <pre key={i} className="text-xs font-mono whitespace-pre-wrap text-slate-300 bg-slate-950/70 border border-slate-800 rounded-lg p-3 max-h-64 overflow-y-auto">
+            <pre key={i} className={`${codeBlock} max-h-64 overflow-y-auto text-zinc-300`}>
               {typeof data === 'string' ? data : JSON.stringify(data, null, 2)}
             </pre>
           ))}
@@ -111,10 +110,10 @@ export default function Timeline({ steps }: { steps: TimelineStep[] }) {
   if (steps.length === 0) return null;
   const toolCount = steps.reduce((n, s) => n + s.tools.length, 0);
   return (
-    <div className="bg-slate-900/80 border border-slate-800 rounded-xl px-5 py-4">
-      <div className="flex items-center justify-between mb-4">
-        <span className="text-xs font-semibold text-sky-300/90">排查时间线</span>
-        <span className="text-[10px] text-slate-500">
+    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/40 px-5 py-4">
+      <div className="mb-4 flex items-center justify-between">
+        <span className="text-xs font-medium text-zinc-400">排查时间线</span>
+        <span className="text-[11px] text-zinc-600">
           {steps.length} 步 · {toolCount} 次工具调用
         </span>
       </div>
@@ -123,6 +122,6 @@ export default function Timeline({ steps }: { steps: TimelineStep[] }) {
           <StepItem key={`${step.name}-${i}`} step={step} index={i} isLast={i === steps.length - 1} />
         ))}
       </ol>
-    </div>
+    </section>
   );
 }

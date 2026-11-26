@@ -311,13 +311,27 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-oklch-150 text-slate-100 p-8 font-sans">
-      <header className="mb-6 flex items-center justify-between border-b border-slate-700 pb-4">
-        <h1 className="text-2xl font-bold text-sky-400">🛡️ DevSentinel Desktop</h1>
-        <span className="text-xs px-2 py-1 bg-slate-800 rounded text-slate-400">v0.1.0</span>
+    <div className="min-h-screen bg-zinc-950 font-sans text-zinc-200 antialiased">
+      <header className="sticky top-0 z-40 border-b border-zinc-800/70 bg-zinc-950/80 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-3xl items-center gap-3 px-6">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/10 ring-1 ring-sky-500/30">
+            <svg viewBox="0 0 24 24" className="h-4 w-4 text-sky-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" />
+            </svg>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-[15px] font-semibold tracking-tight text-zinc-100">DevSentinel</h1>
+            <span className="hidden text-xs text-zinc-500 sm:inline">AI 值班助手</span>
+          </div>
+          <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
+            <span className={`h-1.5 w-1.5 rounded-full ${loading ? 'animate-pulse bg-sky-400' : 'bg-emerald-500/80'}`} />
+            {loading ? '诊断中' : '就绪'}
+            <span className="ml-2 rounded-md border border-zinc-800 px-1.5 py-0.5 font-mono text-[10px]">v0.1.0</span>
+          </div>
+        </div>
       </header>
 
-      <main className="max-w-3xl mx-auto space-y-6">
+      <main className="mx-auto max-w-3xl space-y-5 px-6 py-8">
         <Toolbar
           prompt={prompt}
           onPromptChange={setPrompt}
