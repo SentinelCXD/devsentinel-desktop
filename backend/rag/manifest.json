@@ -1,0 +1,59 @@
+{
+  "status": "draft_pending_human_review",
+  "created": "2026-11-27",
+  "embedding": {
+    "model": "BAAI/bge-small-zh-v1.5",
+    "nominal_dimensions": 512,
+    "runtime_verified": true,
+    "revision": "7999e1d3359715c523056ef9478215996d62a620",
+    "actual_dimensions": 512,
+    "verification_report": "embedding-verification.json"
+  },
+  "documents": [
+    {
+      "id": "pool-exhausted",
+      "file": "corpus/pool-exhausted.md",
+      "kind": "scenario",
+      "scenario": "01-pool-exhausted"
+    },
+    {
+      "id": "zero-price-orders",
+      "file": "corpus/zero-price-orders.md",
+      "kind": "scenario",
+      "scenario": "02-zero-price-orders"
+    },
+    {
+      "id": "request-hang",
+      "file": "corpus/request-hang.md",
+      "kind": "scenario",
+      "scenario": "03-request-hang"
+    },
+    {
+      "id": "silent-logs",
+      "file": "corpus/silent-logs.md",
+      "kind": "scenario",
+      "scenario": "04-silent-logs"
+    },
+    {
+      "id": "false-out-of-stock",
+      "file": "corpus/false-out-of-stock.md",
+      "kind": "scenario",
+      "scenario": "05-false-out-of-stock"
+    },
+    {
+      "id": "report-export-timeout",
+      "file": "corpus/report-export-timeout.md",
+      "kind": "synthetic_distractor"
+    },
+    {
+      "id": "image-log-rotation",
+      "file": "corpus/image-log-rotation.md",
+      "kind": "synthetic_distractor"
+    },
+    {
+      "id": "warehouse-reservation",
+      "file": "corpus/warehouse-reservation.md",
+      "kind": "synthetic_distractor"
+    }
+  ]
+}
