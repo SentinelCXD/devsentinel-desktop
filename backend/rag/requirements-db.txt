@@ -1,0 +1,2 @@
+# 与现有 embedding 环境分开列出，避免重装模型依赖。
+psycopg[binary]==3.3.9

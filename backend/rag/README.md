@@ -2,7 +2,8 @@
 
 本目录提供故障诊断检索实验的首批语料，以及可复现的本地 embedding 维度验证。
 准备日期：2026-11-27。当前成果为 5 篇靶场复盘、3 篇合成干扰案例，以及
-`BAAI/bge-small-zh-v1.5` 的真实编码记录。尚未实现分块、向量入库或 Agent 检索接入。
+`BAAI/bge-small-zh-v1.5` 的真实编码记录。2026-11-28，已在本地
+Postgres + pgvector 上手动完成 8 篇语料、36 块的入库及单条跨段证据召回验证，未接入 Agent。
 
 复盘由 AI 依据靶场材料起草，经部分人工补充与 AI 材料核对；
 整体仍保留 `draft_pending_human_review` 状态，不作为 `backend/skills/` 的生效手册。
@@ -90,8 +91,12 @@ HF_HUB_OFFLINE=1 rag/.venv/bin/python rag/verify_embedding.py
 
 ## 后续实验
 
+Postgres + pgvector 的逐步操作、表设计及跨段检查见
+[入库实验说明](PGVECTOR_LAB.md)，命令入口为 `store.py preview / ingest / search / verify`。
+
 1. 人工审阅草稿，保留版本和稳定文档 ID。
-2. 比较按标题与定长分块，保存 chunk 与原文位置，再做向量入库。
+2. 在现有分块入库脚本基础上，补充按标题与定长分块的可复现对照。
 3. 固定查询与目标证据标注，加入干扰片段，评估召回及引用是否正确。
 
-当前未运行召回评测，未提供任何检索质量分数。
+当前已通过一条固定查询的两处原文证据覆盖检查，未运行多查询召回评测，
+未提供全量检索质量分数。实际版本、排序及验收范围见 [入库实验记录](PGVECTOR_LAB.md)。
