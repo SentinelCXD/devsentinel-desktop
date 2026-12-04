@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 import re
 
+from .doc_search import search_docs
 from .skills import load_skill
 from .tools import read_log, search_code, git_log, git_show, draft_ticket
 
@@ -54,6 +55,34 @@ class ReadLogArgs(BaseModel):
             "若内容过于冗杂，应考虑收窄检索范围或更换精准工具，切勿盲目无限放大。"
         )
     )
+
+
+class SearchDocsArgs(BaseModel):
+    """限制单次检索规模，避免空白查询与过量候选占用上下文。"""
+    query: str = Field(
+        min_length=1,
+        description=(
+            "要检索的故障问题，可包含服务名、故障现象、报错或配置项。"
+            "用于查找参考资料；未找到有效证据时可改写问题后重试。"
+        ),
+    )
+    top_k: int = Field(
+        default=3,
+        ge=1,
+        le=5,
+        description=(
+            "最多返回的候选片段数量，默认 3，允许 1 至 5。"
+            "返回的片段不保证相关，也不代表当前故障根因已确认。"
+        ),
+    )
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("query 不能只包含空白字符")
+        return value
 
 
 class SearchCodeArgs(BaseModel):
@@ -228,6 +257,18 @@ TOOL_REGISTRY: dict[str, dict] = {
             "【注意】此工具为 write 级，执行前需要用户审批；根因分析必须引用具体证据，"
             "证据不足时先继续排查（read_log / search_code / git_log），不要提前开单。"
         )
+    },
+    "search_docs": {
+        "level": "read",
+        "func": search_docs,
+        "args_model": SearchDocsArgs,
+        "description": (
+            "检索故障复盘和参考资料，返回带 doc#chunk 引用的候选片段。"
+            "当需要相关排查经验或证据线索时使用。"
+            "当前使用纯向量检索；返回内容可能包含合成干扰案例或待审阅草稿。"
+            "资料只能提供排查线索，最终根因仍需当前日志、代码或变更证据支持。"
+            "未返回有效资料时可改写查询；执行失败不代表知识库没有相关资料。"
+        ),
     },
 }
 

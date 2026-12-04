@@ -148,6 +148,56 @@ def test_single_tool_call_full_cycle(wire):
     assert any(getattr(m, "tool_calls", None) for m in llm.requests[1]["messages"])
 
 
+def test_search_docs_real_dispatch_reaches_next_model_round(wire, monkeypatch):
+    """确保资料经过真实工具分发进入下一轮，而不只是能在终端打印。"""
+    from services.agent import doc_search, registry
+
+    llm, fake_tools = wire
+    calls = []
+
+    def retrieve(query, top_k):
+        calls.append((query, top_k))
+        return [
+            {
+                "citation": "example#H2", "source_path": "corpus/example.md",
+                "section": "机制", "kind": "scenario",
+                "review_status": "draft_pending_human_review",
+                "context": "教学故障复盘", "content": "连接获取超时可导致 503。",
+                "similarity": 0.7,
+            },
+            {
+                "citation": "example#H3", "source_path": "corpus/example.md",
+                "section": "未确认项", "kind": "scenario",
+                "review_status": "draft_pending_human_review",
+                "context": "教学故障复盘", "content": "缺少部署映射，尚不能确认变更因果。",
+                "similarity": 0.6,
+            },
+        ]
+
+    monkeypatch.setattr(doc_search, "retrieve_from_store", retrieve)
+    monkeypatch.setattr(loop, "call_tool", registry.call_tool)
+    monkeypatch.setattr(loop, "tool_level", registry.tool_level)
+    llm.script = [
+        _resp(tool_calls=[_tc("docs_1", "search_docs", '{"query": "订单连接超时", "top_k": 3}')]),
+        _resp(content="机制见 example#H2，部署因果尚未确认，见 example#H3。"),
+    ]
+
+    events = _run(loop.agent_loop("先检索参考资料，说明超时机制和证据限制。"))
+
+    assert calls == [("订单连接超时", 3)]
+    assert fake_tools.calls == []
+    assert _types(events) == ["step", "tool_call", "tool_result", "step", "content"]
+    assert events[1]["id"] == events[2]["id"] == "docs_1"
+    tool_msgs = _tool_msgs(llm.requests[1])
+    assert len(tool_msgs) == 1
+    assert tool_msgs[0]["tool_call_id"] == "docs_1"
+    assert "example#H2" in tool_msgs[0]["content"]
+    assert "example#H3" in tool_msgs[0]["content"]
+    assert "缺少部署映射" in tool_msgs[0]["content"]
+    assert "draft_pending_human_review" in tool_msgs[0]["content"]
+    assert any(item["function"]["name"] == "search_docs" for item in llm.requests[0]["tools"])
+
+
 def test_thought_emitted_before_tool_calls(wire):
     """content + tool_calls 同时存在时，先吐 thought 再吐 tool_call。"""
     llm, _ = wire

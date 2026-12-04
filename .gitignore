@@ -17,6 +17,7 @@ AI_AGENT_STUDY_PLAN.md
 
 # 个人 Python / Agent 复测记录
 /backend/practice_agent_retest.py
+/backend/practice_search_docs.py
 /backend/tests/test_practice_agent_retest.py
 /backend/exercises/context_boundary.py
 /backend/rag/STUDY_*.md
@@ -26,3 +27,4 @@ AI_AGENT_STUDY_PLAN.md
 # RAG 本地生成的预览与检索输出，摘要保留在实验文档中
 /backend/rag/chunk-preview.json
 /backend/rag/pgvector-verification.json
+/backend/rag/runs/

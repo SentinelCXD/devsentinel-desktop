@@ -89,6 +89,39 @@ HF_HUB_OFFLINE=1 rag/.venv/bin/python rag/verify_embedding.py
 - `03-request-hang` 的场景说明称无报错，但当前代码会发 WARNING；
   `04-silent-logs` 的静态样例仍有 INFO。复盘保留这些差异，不把它们改写成一致事实。
 
+## Agent 文档检索工具
+
+本地注册表已接入 `search_docs(query, top_k=3)`，实现位于
+`services/agent/doc_search.py`。`query` 必填且不能仅含空白，`top_k` 范围为 1–5。
+工具复用当前语料快照的纯向量检索，返回带 `doc#chunk`、来源、章节、资料类型、
+审阅状态及正文的字符串。执行失败返回 `[错误]`，空结果返回 `[未命中]`。
+本次只接入本地工具注册表，未增加 MCP 导出。
+
+真实调用需要同一个 Python 环境同时具备后端和 RAG 依赖。在 `backend/` 下，
+已有 RAG 环境可补装项目后端依赖：
+
+```bash
+rag/.venv/bin/python -m pip install -r requirements.txt
+```
+
+模型须已缓存，Postgres 须运行、当前快照须完整入库，并在运行终端导出
+`DEVSENTINEL_DB_PASSWORD`。初始化步骤见 [入库实验说明](PGVECTOR_LAB.md)。
+通过真实注册分发执行一次查询：
+
+```bash
+HF_HUB_OFFLINE=1 rag/.venv/bin/python -c 'from services.agent.registry import call_tool; print(call_tool("search_docs", {"query": "连接池超时故障中，日志日期、提交日期和部署映射有哪些证据限制？", "top_k": 3}))'
+```
+
+通过 API 运行 Agent 时也需使用包含以上依赖的环境，例如
+`rag/.venv/bin/python -m uvicorn server:app --reload`。契约测试使用假检索，
+仍可通过后端原有 `.venv/bin/python -m pytest -q` 运行，不要求数据库或模型依赖。
+
+当前限制：未设置相关性阈值，返回的最近邻只是候选，可能含合成干扰案例；
+每次检索仍调用 `prepare()` 加载模型及准备分块。每片段正文默认最多保留 600 字符，
+最终文本另经行数与字符数双重截断；即使保留截断提示，适用条件或证据边界也可能丢失，
+最终展示的片段数可能少于检索返回数。引用须核对实际可见正文，不能把资料当成当前根因的证明。
+关键词检索与 RRF 尚未接入；模型复用、输出预算改进及多查询评测留待后续验证。
+
 ## 后续实验
 
 Postgres + pgvector 的逐步操作、表设计及跨段检查见
