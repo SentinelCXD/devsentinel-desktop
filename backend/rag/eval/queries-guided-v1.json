@@ -1,0 +1,740 @@
+{
+  "dataset_id": "rag-dev-20261205-guided-v1",
+  "review_status": "frozen_guided_development_v1",
+  "purpose": "development_set_not_unseen_test",
+  "snapshot_id": "9905c69fe46077377deb1755276af275eede93fe4b6c9329651121fb966fb4cd",
+  "embedding": {
+    "model": "BAAI/bge-small-zh-v1.5",
+    "nominal_dimensions": 512,
+    "runtime_verified": true,
+    "revision": "7999e1d3359715c523056ef9478215996d62a620",
+    "actual_dimensions": 512,
+    "verification_report": "embedding-verification.json"
+  },
+  "relevance_rule": "A chunk is relevant if its body directly supports a substantive part of the query. It need not answer the entire query. Titles, topic overlap, proposed investigation without an answer, and unsubstantiated incident attribution do not suffice. General rules in synthetic cases can be relevant; they are not incident evidence.",
+  "metric": {
+    "name": "chunk_recall",
+    "k_values": [
+      1,
+      3
+    ],
+    "denominator": "all unique relevant chunk IDs after human review",
+    "aggregate": "macro_mean_across_queries",
+    "evidence_coverage": "separate manual check; relevant chunks may repeat evidence"
+  },
+  "review_limitations": [
+    "All queries concern previously studied corpus; this is a development set, not unseen evaluation.",
+    "Additional relevance labels include AI adjudication of user mistakes; final labels must not be reported as independently supplied or approved by the user.",
+    "There are multiple relevant chunks for some facts, so chunk recall and complete evidence coverage measure different things."
+  ],
+  "authorship": "AI-drafted queries and AI-adjudicated relevance labels following guided human review; not an independently human-audited or unseen benchmark.",
+  "source_annotation_sha256": "fa3e3c3b902c6aef67ae3ce75c8256c053a2cb11395dbc0b73c7761228a92470",
+  "queries": [
+    {
+      "id": "Q01",
+      "title": "请求挂起的条件与日志",
+      "query": "insert_order() 为什么可能一直不返回？如果某次插入成功，是否仍会一直循环？代码有没有记录重试日志？",
+      "review_status": "guided_ai_adjudicated_v1",
+      "gold_chunks": [
+        "request-hang#H2",
+        "request-hang#H3"
+      ],
+      "evidence_requirements": [
+        {
+          "id": "failure",
+          "description": "持续失败且无次数上限可能持续不返回",
+          "supports": [
+            {
+              "citation": "request-hang#H2",
+              "anchors": [
+                "持续抛出被捕获的异常",
+                "循环才会持续重试"
+              ]
+            },
+            {
+              "citation": "request-hang#H3",
+              "anchors": [
+                "场景标准根因为失败时无限重试"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "success",
+          "description": "某次成功会返回、结束循环",
+          "supports": [
+            {
+              "citation": "request-hang#H2",
+              "anchors": [
+                "某次成功时会正常返回"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "warning",
+          "description": "代码调用 WARNING 重试日志，具体内容可见",
+          "supports": [
+            {
+              "citation": "request-hang#H2",
+              "anchors": [
+                "log.warning(\"insert failed, retrying\")"
+              ]
+            }
+          ]
+        }
+      ],
+      "related_excluded_candidates": [
+        {
+          "citation": "request-hang#H1",
+          "reason": "症状和日志片段的局限，不直接回答循环终止与日志代码行为。"
+        },
+        {
+          "citation": "request-hang#H4",
+          "reason": "拟议的有限重试方案和测试输入，未说明现有函数的具体终止与日志行为。"
+        },
+        {
+          "citation": "report-export-timeout#H5",
+          "reason": "条件式调查建议，不证明订单插入函数当前实际采用的循环、终止与日志代码。"
+        }
+      ]
+    },
+    {
+      "id": "Q02",
+      "title": "连接池机制与部署证据",
+      "query": "订单获取连接超时和 503 与 POOL_MAX 从 10 改为 1 有什么关系？结合日志和提交日期，还缺什么证据才能确认部署因果？",
+      "review_status": "guided_ai_adjudicated_v1",
+      "gold_chunks": [
+        "pool-exhausted#H2",
+        "pool-exhausted#H3"
+      ],
+      "evidence_requirements": [
+        {
+          "id": "mechanism",
+          "description": "池上限缩小、连接等待超时与 HTTP 503 的机制",
+          "supports": [
+            {
+              "citation": "pool-exhausted#H2",
+              "anchors": [
+                "`POOL_MAX` 从 10 改为 1",
+                "超时返回 False",
+                "HTTP 503"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "deployment",
+          "description": "具体日期与缺少真实部署映射的限制",
+          "supports": [
+            {
+              "citation": "pool-exhausted#H3",
+              "anchors": [
+                "专用日志为 11/08、提交为 11/09",
+                "未提供真实部署映射",
+                "不能据此断言该提交在日志之前上线"
+              ]
+            }
+          ]
+        }
+      ],
+      "related_excluded_candidates": [
+        {
+          "citation": "pool-exhausted#H1",
+          "reason": "仅提供症状，不直接给出参数变化机制与日期部署限制。"
+        },
+        {
+          "citation": "pool-exhausted#H4",
+          "reason": "拟议修复验收，没有本题具体机制链和日期。"
+        },
+        {
+          "citation": "report-export-timeout#H5",
+          "reason": "调查方向和案例边界，未给出本题具体机制链或部署日期限制。"
+        }
+      ]
+    },
+    {
+      "id": "Q03",
+      "title": "零金额机制与历史订单归因",
+      "query": "商品单价和购买数量都为正时，item=3 的订单为什么仍可能算出 0 元？仅凭现有订单日志，能否确认当时使用的单价和折扣？",
+      "review_status": "guided_ai_adjudicated_v1",
+      "gold_chunks": [
+        "zero-price-orders#H2.p1",
+        "zero-price-orders#H2.p2",
+        "zero-price-orders#H3",
+        "zero-price-orders#H4"
+      ],
+      "evidence_requirements": [
+        {
+          "id": "zero_discount",
+          "description": "零折扣可使正单价、正数量算出零总价",
+          "supports": [
+            {
+              "citation": "zero-price-orders#H2.p1",
+              "anchors": [
+                "即使单价和数量均为正，零折扣仍会使总价为零"
+              ]
+            },
+            {
+              "citation": "zero-price-orders#H3",
+              "anchors": [
+                "折扣系数被改为 0.0，导致非零单价仍算出零总价"
+              ]
+            },
+            {
+              "citation": "zero-price-orders#H4",
+              "anchors": [
+                "同样输入使用零折扣时，预期为 0.00"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "historical_parameters",
+          "description": "日志缺少实际单价折扣，需核对历史配置版本参数",
+          "supports": [
+            {
+              "citation": "zero-price-orders#H2.p2",
+              "anchors": [
+                "但没有记录实际参与计算的单价和折扣",
+                "还需核对当时运行的代码版本"
+              ]
+            }
+          ]
+        }
+      ],
+      "related_excluded_candidates": [
+        {
+          "citation": "zero-price-orders#H1",
+          "reason": "记录零金额现象及商品对照，未解释计算机制或指出缺少实际单价折扣。"
+        }
+      ]
+    },
+    {
+      "id": "Q04",
+      "title": "有效日志配置与旧 INFO",
+      "query": "订单服务把日志阈值改为 ERROR 后，哪些级别会被过滤？文件中仍有一条旧 INFO，能否证明当前进程的 ERROR 配置没有生效？",
+      "review_status": "guided_ai_adjudicated_v1",
+      "gold_chunks": [
+        "silent-logs#H2",
+        "silent-logs#H3",
+        "image-log-rotation#H3",
+        "image-log-rotation#H5"
+      ],
+      "evidence_requirements": [
+        {
+          "id": "levels",
+          "description": "有效 ERROR 阈值过滤 INFO、WARNING",
+          "supports": [
+            {
+              "citation": "silent-logs#H2",
+              "anchors": [
+                "INFO 和 WARNING 会被过滤"
+              ]
+            },
+            {
+              "citation": "image-log-rotation#H3",
+              "anchors": [
+                "新的 INFO 和 WARNING 会被过滤"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "old_info",
+          "description": "旧 INFO 不能直接证明当前配置未生效",
+          "supports": [
+            {
+              "citation": "silent-logs#H2",
+              "anchors": [
+                "已有 INFO 可能来自旧配置、其他进程或其他版本",
+                "不能据此断定当前 ERROR 配置未生效"
+              ]
+            },
+            {
+              "citation": "silent-logs#H3",
+              "anchors": [
+                "静态样例仍含 INFO",
+                "需核对实际有效配置"
+              ]
+            },
+            {
+              "citation": "image-log-rotation#H5",
+              "anchors": [
+                "若只是旧文件里保留 INFO，不能证明当前日志阈值未生效"
+              ]
+            }
+          ]
+        }
+      ],
+      "related_excluded_candidates": [
+        {
+          "citation": "silent-logs#H1",
+          "reason": "只有静态 INFO 和症状，未解释级别规则或旧记录与新配置的区别。"
+        },
+        {
+          "citation": "silent-logs#H4",
+          "reason": "给出检查有效配置和新输出的方案，但未直接陈述过滤级别与旧 INFO 的推断边界。"
+        }
+      ]
+    },
+    {
+      "id": "Q05",
+      "title": "库存比较方向与相等边界",
+      "query": "订单服务为什么会在 stock=5、qty=1 时返回 out of stock？按本场景的业务规则，stock=1、qty=1 应允许还是拒绝？",
+      "review_status": "guided_ai_adjudicated_v1",
+      "gold_chunks": [
+        "false-out-of-stock#H2",
+        "false-out-of-stock#H4",
+        "false-out-of-stock#H3",
+        "warehouse-reservation#H5"
+      ],
+      "evidence_requirements": [
+        {
+          "id": "reversed_condition",
+          "description": "比较方向反了导致库存足够时拒绝",
+          "supports": [
+            {
+              "citation": "false-out-of-stock#H2",
+              "anchors": [
+                "以 `stock >= qty` 为条件返回 `False`"
+              ]
+            },
+            {
+              "citation": "false-out-of-stock#H3",
+              "anchors": [
+                "标准根因为比较方向反了"
+              ]
+            },
+            {
+              "citation": "warehouse-reservation#H5",
+              "anchors": [
+                "若可售库存足够，却由 `stock >= qty` 分支拒绝，应查比较条件反向"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "equal_boundary",
+          "description": "刚好足够应允许，当前错误条件仍会拒绝",
+          "supports": [
+            {
+              "citation": "false-out-of-stock#H2",
+              "anchors": [
+                "以 `stock >= qty` 为条件返回 `False`",
+                "库存至少满足购买数量才允许"
+              ]
+            },
+            {
+              "citation": "false-out-of-stock#H4",
+              "anchors": [
+                "| 1 | 1 | 刚好足够，允许 |"
+              ]
+            }
+          ]
+        }
+      ],
+      "related_excluded_candidates": [
+        {
+          "citation": "false-out-of-stock#H1",
+          "reason": "价格缓存命中与症状不能证明库存数值或条件分支行为。"
+        },
+        {
+          "citation": "warehouse-reservation#H2",
+          "reason": "给出另一合成案例 available=0 的合理拒绝，不支持本题数值下的比较方向错误。"
+        },
+        {
+          "citation": "warehouse-reservation#H3",
+          "reason": "主要解释物理库存与可售库存不同、预占释放异常，未给出本题错误分支及相等边界。"
+        }
+      ]
+    },
+    {
+      "id": "Q06",
+      "title": "本地写入与平台采集",
+      "query": "在 image-worker 合成案例中，本地新文件持续有 INFO 和 ERROR，平台两者都没有。仅凭这些观察能否锁定采集器？案例中哪条额外证据才支持轮转文件未被采集？",
+      "review_status": "guided_ai_adjudicated_v1",
+      "gold_chunks": [
+        "image-log-rotation#H2",
+        "image-log-rotation#H5"
+      ],
+      "evidence_requirements": [
+        {
+          "id": "not_unique",
+          "description": "本地有新日志平台没有，仍不能唯一锁定采集器",
+          "supports": [
+            {
+              "citation": "image-log-rotation#H2",
+              "anchors": [
+                "S1 与 S2 只把范围缩到本地写入之后",
+                "还不能排除传输失败"
+              ]
+            },
+            {
+              "citation": "image-log-rotation#H5",
+              "anchors": [
+                "取得采集器证据后才能具体归因"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "collector_observation",
+          "description": "S3 明确采集器跟随旧文件而未读取新文件",
+          "supports": [
+            {
+              "citation": "image-log-rotation#H2",
+              "anchors": [
+                "[S3] collector: still follows old rotated file, new active file is not read"
+              ]
+            }
+          ]
+        }
+      ],
+      "related_excluded_candidates": [
+        {
+          "citation": "image-log-rotation#H1",
+          "reason": "只提供症状，未给出 S3 或不能唯一归因的边界。"
+        },
+        {
+          "citation": "image-log-rotation#H3",
+          "reason": "概括采集路径与轮转不匹配及日志阶段，未给出 S3 的具体旧文件观察，也未直接论证 S1、S2 不能唯一锁定采集器。"
+        },
+        {
+          "citation": "image-log-rotation#H4",
+          "reason": "给出待执行检查，不提供本题 S3 或 S1、S2 的推断结论。"
+        },
+        {
+          "citation": "silent-logs#H4",
+          "reason": "给出本地和平台不一致时检查下游链路的建议，未直接给出本案例的 S3 或不能唯一归因的论证。"
+        }
+      ]
+    }
+  ],
+  "chunk_catalog": [
+    {
+      "citation": "pool-exhausted#H1",
+      "source_path": "corpus/pool-exhausted.md",
+      "section": "症状与范围",
+      "kind": "scenario",
+      "char_start": 20,
+      "char_end": 210,
+      "content_sha256": "991f51cb74ce79025441c879a3e70444c87081073b31cbe479f821c2d3817035"
+    },
+    {
+      "citation": "pool-exhausted#H2",
+      "source_path": "corpus/pool-exhausted.md",
+      "section": "诊断证据",
+      "kind": "scenario",
+      "char_start": 210,
+      "char_end": 867,
+      "content_sha256": "3c9af731bb83b68f00c1e94f164f934e55890c08e2756dea3092092343d1f612"
+    },
+    {
+      "citation": "pool-exhausted#H3",
+      "source_path": "corpus/pool-exhausted.md",
+      "section": "根因与未确认项",
+      "kind": "scenario",
+      "char_start": 867,
+      "char_end": 995,
+      "content_sha256": "599552d8cd5080eb61f8b84138b7914e4c108660a35e8c2ff5a2523006b4621e"
+    },
+    {
+      "citation": "pool-exhausted#H4",
+      "source_path": "corpus/pool-exhausted.md",
+      "section": "建议修复与验收",
+      "kind": "scenario",
+      "char_start": 995,
+      "char_end": 1078,
+      "content_sha256": "d31340af88a56d2580cb1cf2ea0f50155e2db0b0f7a46135bd1efd28aafddc20"
+    },
+    {
+      "citation": "zero-price-orders#H1",
+      "source_path": "corpus/zero-price-orders.md",
+      "section": "症状与范围",
+      "kind": "scenario",
+      "char_start": 21,
+      "char_end": 145,
+      "content_sha256": "92f55c6e527143d582f82c7e8442029bbe4b11487e64482471efdab321cdce36"
+    },
+    {
+      "citation": "zero-price-orders#H2.p1",
+      "source_path": "corpus/zero-price-orders.md",
+      "section": "诊断证据",
+      "kind": "scenario",
+      "char_start": 145,
+      "char_end": 933,
+      "content_sha256": "1eaa338cd58db410c7a21bca38e455b5d90827f3395e88c2862f9060b472e58a"
+    },
+    {
+      "citation": "zero-price-orders#H2.p2",
+      "source_path": "corpus/zero-price-orders.md",
+      "section": "诊断证据",
+      "kind": "scenario",
+      "char_start": 933,
+      "char_end": 1059,
+      "content_sha256": "05733b5aa9325696bac227c70a2ab5d661c84e2532b79694f1c0d9e0a1474f5a"
+    },
+    {
+      "citation": "zero-price-orders#H3",
+      "source_path": "corpus/zero-price-orders.md",
+      "section": "根因与未确认项",
+      "kind": "scenario",
+      "char_start": 1059,
+      "char_end": 1176,
+      "content_sha256": "5c71aa8d6c16e106578faa70aaad253de4847f4010e726e410d8df04c626030d"
+    },
+    {
+      "citation": "zero-price-orders#H4",
+      "source_path": "corpus/zero-price-orders.md",
+      "section": "建议修复与验收",
+      "kind": "scenario",
+      "char_start": 1176,
+      "char_end": 1342,
+      "content_sha256": "c8fea42ed95da536133bab8c55e11e942273717a6dfb8b09d1f7c7f235ce07d0"
+    },
+    {
+      "citation": "request-hang#H1",
+      "source_path": "corpus/request-hang.md",
+      "section": "症状与范围",
+      "kind": "scenario",
+      "char_start": 28,
+      "char_end": 330,
+      "content_sha256": "6cbf094f7212517605119b49ec027198219f279e951761ab8ee1444b910ab2e8"
+    },
+    {
+      "citation": "request-hang#H2",
+      "source_path": "corpus/request-hang.md",
+      "section": "诊断证据",
+      "kind": "scenario",
+      "char_start": 330,
+      "char_end": 1044,
+      "content_sha256": "ec6c5c176d53dd78ccf01cc7f4e3f532a7c46e0f99bb754ede77c5592d66b218"
+    },
+    {
+      "citation": "request-hang#H3",
+      "source_path": "corpus/request-hang.md",
+      "section": "根因与未确认项",
+      "kind": "scenario",
+      "char_start": 1044,
+      "char_end": 1228,
+      "content_sha256": "38380a3b8c51878ecfad5ff6c0ff539ea7cf1c715228160c4e521518b6ce27e6"
+    },
+    {
+      "citation": "request-hang#H4",
+      "source_path": "corpus/request-hang.md",
+      "section": "建议修复与验收",
+      "kind": "scenario",
+      "char_start": 1228,
+      "char_end": 1441,
+      "content_sha256": "82fd2ba807c74a805e553f8fdd7d3347b6fe70c93b134c346d559eaa957e7ea1"
+    },
+    {
+      "citation": "silent-logs#H1",
+      "source_path": "corpus/silent-logs.md",
+      "section": "症状与范围",
+      "kind": "scenario",
+      "char_start": 26,
+      "char_end": 225,
+      "content_sha256": "af85056d72c00b7c71d2c0cc454d443b779e2cbb2e7cfd8a675ba010394cf261"
+    },
+    {
+      "citation": "silent-logs#H2",
+      "source_path": "corpus/silent-logs.md",
+      "section": "诊断证据",
+      "kind": "scenario",
+      "char_start": 225,
+      "char_end": 860,
+      "content_sha256": "d213aaddc350088ba23b4b60c418add94668ef6a77fc9b678639d761659a9371"
+    },
+    {
+      "citation": "silent-logs#H3",
+      "source_path": "corpus/silent-logs.md",
+      "section": "根因与未确认项",
+      "kind": "scenario",
+      "char_start": 860,
+      "char_end": 1130,
+      "content_sha256": "8eddb023a73c89311f708a794d88605c988afb2329e34b415a0c04c7d727c186"
+    },
+    {
+      "citation": "silent-logs#H4",
+      "source_path": "corpus/silent-logs.md",
+      "section": "建议修复与验收",
+      "kind": "scenario",
+      "char_start": 1130,
+      "char_end": 1325,
+      "content_sha256": "c0cc27292cdce0b8932b95c1d4cf7217b9ebc40a96a81f98f31856c5953772fe"
+    },
+    {
+      "citation": "false-out-of-stock#H1",
+      "source_path": "corpus/false-out-of-stock.md",
+      "section": "症状与范围",
+      "kind": "scenario",
+      "char_start": 21,
+      "char_end": 312,
+      "content_sha256": "fb147a58a4f769ccc5d24fbe73da97e282883e39cb53c9cde21b25333bd52d21"
+    },
+    {
+      "citation": "false-out-of-stock#H2",
+      "source_path": "corpus/false-out-of-stock.md",
+      "section": "诊断证据",
+      "kind": "scenario",
+      "char_start": 312,
+      "char_end": 883,
+      "content_sha256": "d6e7a57f8b5e9b508759b9fbba5edb9e62476536986ad719b77ee0c4f7cf94ff"
+    },
+    {
+      "citation": "false-out-of-stock#H3",
+      "source_path": "corpus/false-out-of-stock.md",
+      "section": "根因与未确认项",
+      "kind": "scenario",
+      "char_start": 883,
+      "char_end": 1043,
+      "content_sha256": "9859853df2a766d698f56c26be752b07c4b2c41adcf21634e697b1abb0158a71"
+    },
+    {
+      "citation": "false-out-of-stock#H4",
+      "source_path": "corpus/false-out-of-stock.md",
+      "section": "建议修复与验收",
+      "kind": "scenario",
+      "char_start": 1043,
+      "char_end": 1254,
+      "content_sha256": "de698020746e66e9470bf9f778a773ef1036d6a582dcf507c2d20e6f910546a2"
+    },
+    {
+      "citation": "report-export-timeout#H1",
+      "source_path": "corpus/report-export-timeout.md",
+      "section": "症状与范围",
+      "kind": "synthetic_distractor",
+      "char_start": 89,
+      "char_end": 192,
+      "content_sha256": "4bad852621bded01b391e7cac6c94430fad79fb9a3f2173f8a114ce84a2e8413"
+    },
+    {
+      "citation": "report-export-timeout#H2",
+      "source_path": "corpus/report-export-timeout.md",
+      "section": "诊断证据",
+      "kind": "synthetic_distractor",
+      "char_start": 192,
+      "char_end": 570,
+      "content_sha256": "e9a4c0242d8591643f19dae41cfe1f83ff63ca58961fe6062b3e96c67b5cb3eb"
+    },
+    {
+      "citation": "report-export-timeout#H3",
+      "source_path": "corpus/report-export-timeout.md",
+      "section": "根因与适用边界",
+      "kind": "synthetic_distractor",
+      "char_start": 570,
+      "char_end": 721,
+      "content_sha256": "0c528e85e968c0b25bbff82ac56056c166a35133fa31d903f4974aaa61edc830"
+    },
+    {
+      "citation": "report-export-timeout#H4",
+      "source_path": "corpus/report-export-timeout.md",
+      "section": "建议验证",
+      "kind": "synthetic_distractor",
+      "char_start": 721,
+      "char_end": 801,
+      "content_sha256": "d939e7b5ad7f36ed6e8bdde2be312e8d5e4fc78e8cb3dfd21c1d9b1e5ab93338"
+    },
+    {
+      "citation": "report-export-timeout#H5",
+      "source_path": "corpus/report-export-timeout.md",
+      "section": "与目标故障怎样区分",
+      "kind": "synthetic_distractor",
+      "char_start": 801,
+      "char_end": 1022,
+      "content_sha256": "85c5b20081a6f55172a054deee74b9ceda9ad79261523a27610f458ef4c4492a"
+    },
+    {
+      "citation": "image-log-rotation#H1",
+      "source_path": "corpus/image-log-rotation.md",
+      "section": "症状与范围",
+      "kind": "synthetic_distractor",
+      "char_start": 79,
+      "char_end": 167,
+      "content_sha256": "0073aa23b864a526b9af4951561fc7165d61981127878d2cc9c765b7d43894f2"
+    },
+    {
+      "citation": "image-log-rotation#H2",
+      "source_path": "corpus/image-log-rotation.md",
+      "section": "诊断证据",
+      "kind": "synthetic_distractor",
+      "char_start": 167,
+      "char_end": 547,
+      "content_sha256": "81970bda7609b4f5f84e9c69d4594167ec91e4b50721dc46d63058b0ffe64332"
+    },
+    {
+      "citation": "image-log-rotation#H3",
+      "source_path": "corpus/image-log-rotation.md",
+      "section": "根因与适用边界",
+      "kind": "synthetic_distractor",
+      "char_start": 547,
+      "char_end": 709,
+      "content_sha256": "3e862f036fb305832a98ac1bbfbb02cd3e46df69152bacbeee0bafd7ad94b537"
+    },
+    {
+      "citation": "image-log-rotation#H4",
+      "source_path": "corpus/image-log-rotation.md",
+      "section": "建议验证",
+      "kind": "synthetic_distractor",
+      "char_start": 709,
+      "char_end": 817,
+      "content_sha256": "825582e122721b9ea03e3c183885ca4824c8a8767435fc75d6be30974f85b42b"
+    },
+    {
+      "citation": "image-log-rotation#H5",
+      "source_path": "corpus/image-log-rotation.md",
+      "section": "与目标故障怎样区分",
+      "kind": "synthetic_distractor",
+      "char_start": 817,
+      "char_end": 941,
+      "content_sha256": "a63454c140248594780ae203ecc06134fe23af8b7578db11fec7a2ef740be4ab"
+    },
+    {
+      "citation": "warehouse-reservation#H1",
+      "source_path": "corpus/warehouse-reservation.md",
+      "section": "症状与范围",
+      "kind": "synthetic_distractor",
+      "char_start": 73,
+      "char_end": 189,
+      "content_sha256": "b7aca8c86ef4e735010177e146aa34f2d0c3b60cdc0ea173e877c1d89bf57d63"
+    },
+    {
+      "citation": "warehouse-reservation#H2",
+      "source_path": "corpus/warehouse-reservation.md",
+      "section": "诊断证据",
+      "kind": "synthetic_distractor",
+      "char_start": 189,
+      "char_end": 509,
+      "content_sha256": "2c1c32789c89704b433f932c415c0f31f3a460c9cae6b358fc79310667a90e0c"
+    },
+    {
+      "citation": "warehouse-reservation#H3",
+      "source_path": "corpus/warehouse-reservation.md",
+      "section": "根因与适用边界",
+      "kind": "synthetic_distractor",
+      "char_start": 509,
+      "char_end": 680,
+      "content_sha256": "d6f7d66234b418e87b7f0d5d180eb73564a1bb2d13203f2f2d650e0a0a01f2c6"
+    },
+    {
+      "citation": "warehouse-reservation#H4",
+      "source_path": "corpus/warehouse-reservation.md",
+      "section": "建议验证",
+      "kind": "synthetic_distractor",
+      "char_start": 680,
+      "char_end": 773,
+      "content_sha256": "ec6185f6e75e90c56614779ac12eef1134967855e59e543ddb82fc900ff87fd3"
+    },
+    {
+      "citation": "warehouse-reservation#H5",
+      "source_path": "corpus/warehouse-reservation.md",
+      "section": "与目标故障怎样区分",
+      "kind": "synthetic_distractor",
+      "char_start": 773,
+      "char_end": 939,
+      "content_sha256": "5a4269e119778c705c2ada2fcd4f555e105a7e73d42a44a6b67959aff0cf8f38"
+    }
+  ]
+}
