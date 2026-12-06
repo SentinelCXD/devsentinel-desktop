@@ -2,6 +2,8 @@
 
 from .tools import _truncate
 
+BODY_CHAR_LIMIT = 900
+
 
 def search_docs(query: str, top_k: int = 3) -> str:
     """把检索结果或失败原因转成模型可读取的 observation。"""
@@ -53,8 +55,8 @@ def retrieve_from_store(query: str, top_k: int) -> list[dict]:
     )
 
 
-def format_hit(hit: dict, body_limit: int = 600) -> str:
-    """保留片段出处与证据边界，正文过长时明确提示不完整。"""
+def format_hit(hit: dict, body_limit: int = BODY_CHAR_LIMIT) -> str:
+    """为片段尾部的证据边界留出空间，超限仍显式标记并受总输出限制。"""
     # 读取 content，仅限制正文长度，超过上限时添加截断提示。
     content = hit.get("content", "")
     if len(content) > body_limit:

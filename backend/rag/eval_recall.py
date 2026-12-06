@@ -155,7 +155,8 @@ def evaluate_hits(item: dict, hits: list[dict]) -> dict:
         "all_evidence_covered": {stage: all(check["covered_by"] for check in values)
                                  for stage, values in checks.items()},
         "raw_hits": hits, "tool_text": tool_text, "ui_text": tool_text[:2000],
-        "body_truncated_chunks": [hit["citation"] for hit in hits if len(hit["content"]) > 600],
+        "body_truncated_chunks": [hit["citation"] for hit in hits
+                                  if len(hit["content"]) > doc_search.BODY_CHAR_LIMIT],
     }
 
 

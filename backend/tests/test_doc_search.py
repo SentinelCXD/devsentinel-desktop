@@ -91,7 +91,7 @@ def test_retrieval_failure_returns_error_without_raising(monkeypatch, error):
     assert "[未命中]" not in result
 
 
-@pytest.mark.parametrize("length, truncated", [(599, False), (600, False), (601, True)])
+@pytest.mark.parametrize("length, truncated", [(899, False), (900, False), (901, True)])
 def test_body_limit_preserves_metadata_and_marks_incomplete_evidence(fake_retrieval, length, truncated):
     _, hit = fake_retrieval
     hit["content"] = "证" * length
@@ -99,7 +99,7 @@ def test_body_limit_preserves_metadata_and_marks_incomplete_evidence(fake_retrie
     result = doc_search.format_hit(hit)
 
     assert ("正文被截断" in result) is truncated
-    assert "Content: " + "证" * min(length, 600) in result
+    assert "Content: " + "证" * min(length, 900) in result
     for field in ("citation", "review_status", "kind", "context"):
         assert hit[field] in result
 
