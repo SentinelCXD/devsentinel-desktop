@@ -1,0 +1,5 @@
+# 可选实验依赖；生产手写循环不需要 LangGraph。
+langgraph==1.2.25
+langchain-core==1.9.2
+langgraph-checkpoint==4.3.2
+PyYAML==6.0.4
