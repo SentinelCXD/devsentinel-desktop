@@ -99,7 +99,11 @@ def test_body_limit_preserves_metadata_and_marks_incomplete_evidence(fake_retrie
     result = doc_search.format_hit(hit)
 
     assert ("正文被截断" in result) is truncated
-    assert "Content: " + "证" * min(length, 900) in result
+    body = result.split("Content: ", 1)[1].split("\nSimilarity: ", 1)[0]
+    assert len(body) <= 900
+    assert body.startswith("证" * 50) and body.endswith("证" * 50)
+    if not truncated:
+        assert body == hit["content"]
     for field in ("citation", "review_status", "kind", "context"):
         assert hit[field] in result
 
@@ -124,3 +128,45 @@ def test_schema_exposes_query_and_bounded_top_k():
     assert parameters["required"] == ["query"]
     assert parameters["properties"]["top_k"]["minimum"] == 1
     assert parameters["properties"]["top_k"]["maximum"] == 5
+
+
+def test_five_long_hits_keep_every_citation_scope_and_tail(monkeypatch, fake_retrieval):
+    _, hit = fake_retrieval
+    hits = [{**hit, "citation": f"example#H{index}", "content": "开头\n" + "正文\n" * 500 + "不能确认实际根因"}
+            for index in range(1, 6)]
+    monkeypatch.setattr(doc_search, "retrieve_from_store", lambda *args: hits)
+    result = call_tool("search_docs", {"query": "根因限制", "top_k": 5})
+    assert len(result) <= 4000
+    assert len(result.splitlines()) <= 80
+    for item in hits:
+        assert "Citation: " + item["citation"] in result
+    assert result.count("Kind: synthetic_distractor") == 5
+    assert result.count("不能确认实际根因") == 5
+    assert "正文被截断" in result
+
+
+def test_related_names_are_distinct_from_provided_body(fake_retrieval):
+    _, hit = fake_retrieval
+    hit["related_citations"] = ["example#H2.p2"]
+    result = call_tool("search_docs", {"query": "边界"})
+    assert "Related: example#H2.p2（仅名称，需补查正文）" in result
+    assert "Citation: example#H2.p2" not in result
+
+
+def test_vector_rollback_keeps_exact_citation_lookup(monkeypatch):
+    from rag import store
+    calls = []
+    monkeypatch.setenv("DEVSENTINEL_RAG_RETRIEVAL", "vector")
+    monkeypatch.setattr(store, "prepare", lambda: ({}, [], "s", None, []))
+    monkeypatch.setattr(store, "retrieve", lambda **kwargs: calls.append("vector") or [])
+    monkeypatch.setattr(store, "retrieve_hybrid", lambda **kwargs: calls.append("exact") or [])
+    assert doc_search.retrieve_from_store("连接问题", 3) == []
+    assert doc_search.retrieve_from_store("demo#H2", 3) == []
+    assert calls == ["vector", "exact"]
+
+
+def test_invalid_retrieval_mode_returns_error_without_loading_model(monkeypatch):
+    from rag import store
+    monkeypatch.setenv("DEVSENTINEL_RAG_RETRIEVAL", "typo")
+    monkeypatch.setattr(store, "prepare", lambda: pytest.fail("配置错误不应加载模型"))
+    assert doc_search.search_docs("问题").startswith("[错误]")

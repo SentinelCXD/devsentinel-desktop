@@ -1,6 +1,10 @@
 """检索故障参考资料，保留片段出处、资料状态与证据边界。"""
 
+import os
+import re
+
 from .tools import _truncate
+from .context import excerpt
 
 BODY_CHAR_LIMIT = 900
 
@@ -20,15 +24,18 @@ def search_docs(query: str, top_k: int = 3) -> str:
         if not hits:
             text = "[未命中] 本次检索未返回候选片段"
         else:
-            parts = []
-            for hit in hits:
-                parts.append(format_hit(hit))
-            body = "\n\n".join(parts)
-            text = (
+            header = (
                 f"[检索结果] 返回 {len(hits)} 个候选片段，"
-                "不代表当前故障已得到证实。\n\n"
-                f"{body}"
+                "不代表当前故障已得到证实。正文节选或分片缺失时可按 doc#chunk 补查。\n\n"
             )
+            parts = [format_hit(hit, query=query) for hit in hits]
+            text = header + "\n\n".join(parts)
+            if len(text) > 4000 or len(text.splitlines()) > 80:
+                # 每个候选分配完整块预算，避免第一块挤掉后续出处及适用范围。
+                chars = (4000 - len(header) - 2 * (len(hits) - 1)) // len(hits)
+                lines = (80 - len(header.splitlines()) - 2 * (len(hits) - 1)) // len(hits)
+                parts = [format_hit(hit, block_limit=chars, block_lines=lines, query=query) for hit in hits]
+                text = header + "\n\n".join(parts)
 
     except ValueError as exc:
         # 保留校验原因，便于区分缺少配置与快照不完整。
@@ -41,11 +48,16 @@ def search_docs(query: str, top_k: int = 3) -> str:
 
 def retrieve_from_store(query: str, top_k: int) -> list[dict]:
     """复用已有入库实验，查询当前语料快照。"""
-    from rag.store import prepare, retrieve
+    from rag.store import prepare, retrieve, retrieve_hybrid
 
+    mode = os.getenv("DEVSENTINEL_RAG_RETRIEVAL", "hybrid")
+    if mode not in {"hybrid", "vector"}:
+        raise ValueError("DEVSENTINEL_RAG_RETRIEVAL 仅支持 hybrid 或 vector")
     manifest, _documents, snapshot, model, chunks = prepare()
-
-    return retrieve(
+    # 显式 ID 补查在两种模式下都可用；vector 作为候选排序回退选项。
+    exact = bool(re.search(r"[a-z][a-z0-9-]*#H\d+", query))
+    search = retrieve_hybrid if mode == "hybrid" or exact else retrieve
+    return search(
         manifest=manifest,
         snapshot=snapshot,
         model=model,
@@ -55,30 +67,35 @@ def retrieve_from_store(query: str, top_k: int) -> list[dict]:
     )
 
 
-def format_hit(hit: dict, body_limit: int = BODY_CHAR_LIMIT) -> str:
+def format_hit(hit: dict, body_limit: int = BODY_CHAR_LIMIT, *, block_limit: int = 4000,
+               block_lines: int = 80, query: str = "") -> str:
     """为片段尾部的证据边界留出空间，超限仍显式标记并受总输出限制。"""
-    # 读取 content，仅限制正文长度，超过上限时添加截断提示。
-    content = hit.get("content", "")
-    if len(content) > body_limit:
-        content = content[:body_limit] + "...（正文被截断）"
-
-    # 保留 citation、source_path、section、kind、review_status、context。
+    # 元数据单独有界，不能用巨大引言挤掉正文或其余候选。
     citation = hit.get("citation", "")
     source_path = hit.get("source_path", "")
     section = hit.get("section", "")
     kind = hit.get("kind", "")
     review_status = hit.get("review_status", "")
-    context = hit.get("context", "")
+    context = " ".join(hit.get("context", "").splitlines())
+    if len(context) > 300:
+        context = context[:270] + "... [已截断元数据]"
 
     # 展示 similarity，最终返回格式化字符串。
-    similarity = hit.get("similarity", 0)
-    return (
+    similarity = hit.get("similarity")
+    score = f"{similarity:.4f}" if similarity is not None else "未计算（关键词或精确 ID 命中）"
+    related = hit.get("related_citations", [])
+    related_line = f"Related: {', '.join(related[:4])}（仅名称，需补查正文）\n" if related else ""
+    prefix = (
         f"Citation: {citation}\n"
         f"Source Path: {source_path}\n"
         f"Section: {section}\n"
         f"Kind: {kind}\n"
         f"Review Status: {review_status}\n"
         f"Context: {context}\n"
-        f"Content: {content}\n"
-        f"Similarity: {similarity:.4f}"
+        f"{related_line}Content: "
     )
+    suffix = f"\nSimilarity: {score}"
+    available = max(0, min(body_limit, block_limit - len(prefix) - len(suffix)))
+    content = excerpt(hit.get("content", ""), available,
+                      max(1, block_lines - len(prefix.splitlines()) - 1), query)
+    return prefix + content + suffix

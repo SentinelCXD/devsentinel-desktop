@@ -93,7 +93,7 @@ HF_HUB_OFFLINE=1 rag/.venv/bin/python rag/verify_embedding.py
 
 本地注册表已接入 `search_docs(query, top_k=3)`，实现位于
 `services/agent/doc_search.py`。`query` 必填且不能仅含空白，`top_k` 范围为 1–5。
-工具复用当前语料快照的纯向量检索，返回带 `doc#chunk`、来源、章节、资料类型、
+工具默认融合当前语料快照的向量检索与 BM25，再用 RRF 排序，返回带 `doc#chunk`、来源、章节、资料类型、
 审阅状态及正文的字符串。执行失败返回 `[错误]`，空结果返回 `[未命中]`。
 本次只接入本地工具注册表，未增加 MCP 导出。
 
@@ -116,11 +116,29 @@ HF_HUB_OFFLINE=1 rag/.venv/bin/python -c 'from services.agent.registry import ca
 `rag/.venv/bin/python -m uvicorn server:app --reload`。契约测试使用假检索，
 仍可通过后端原有 `.venv/bin/python -m pytest -q` 运行，不要求数据库或模型依赖。
 
-当前限制：未设置相关性阈值，返回的最近邻只是候选，可能含合成干扰案例；
-每次检索仍调用 `prepare()` 加载模型及准备分块。每片段正文默认最多保留 900 字符，
-最终文本另经行数与字符数双重截断；即使保留截断提示，适用条件或证据边界也可能丢失，
-最终展示的片段数可能少于检索返回数。引用须核对实际可见正文，不能把资料当成当前根因的证明。
-关键词检索与 RRF 尚未接入；模型复用、输出预算改进及未见查询评测留待后续验证。
+模型按模型名/revision 在进程内复用；分块按语料内容快照失效。修改文档不沿用旧快照，
+更换模型版本不混用向量。BM25 保留英文标识符和中文双字词项，当前小语料直接计分，未引入额外分词依赖。
+
+每片段正文默认最多 900 字符，超限时节选原始行、保留首尾并标记遗漏；当总输出超出
+80 行/4000 主体字符时，按候选分配块预算，保留后续候选的出处和资料范围。
+`Related` 仅列同小节分片名称，不能作为已见正文引用。把完整 ID 放进 query 可精确补查：
+
+```bash
+HF_HUB_OFFLINE=1 rag/.venv/bin/python -c 'from services.agent.registry import call_tool; print(call_tool("search_docs", {"query": "zero-price-orders#H2.p2", "top_k": 1}))'
+```
+
+需要回退候选排序时，启动后端前设置 `DEVSENTINEL_RAG_RETRIEVAL=vector`；默认是 `hybrid`。
+精确 ID 补查在两种模式都可用。依赖或数据库不可用时工具返回 `[错误]`，不把不可用伪装成未命中。
+
+真实 Agent 已接入有界请求副本：预算按包含 tools 的 JSON UTF-8 字节计算，默认 64000，
+与 provider token 计量分开。原始轨迹保持完整；先节选工具正文，再按完整调用组裁剪，
+必要指令或最新工具组无法容纳时停止请求。每次模型输出预留上限为 1800 tokens。
+最终回答的完整 `doc#chunk` 会核对当前可见 search_docs 正文；未提供引用允许一次补查/修正，
+仍不成立则返回证据不足。检查不证明语义支持或真实事故归因，仍需按正文和适用范围复核。
+
+当前限制：没有统一相关性阈值，候选可能无关；节选仍可能丢证据，UI 事件另有 2000 字符限制；
+没有接入模型 reranker 或通用生成式历史摘要。原文、候选、模型可见文本和回答需要分层检查。
+功能、复现命令和回归取舍见 [集成验收](INTEGRATION.md)。
 
 ## 后续实验
 
@@ -129,7 +147,8 @@ HF_HUB_OFFLINE=1 rag/.venv/bin/python -c 'from services.agent.registry import ca
 不作为独立人工标注或未见测试集。标注分母、证据锚点限制、模型轨迹与运行方式见
 [小样本评测记录](EVAL_RECALL.md)。入口为 `eval_recall.py` 与 `compare_retrieval.py`；
 固定查询与证据标注位于 `eval/queries-guided-v1.json`，计分函数位于 `metrics.py`。
-生产 Agent、审批与权限逻辑未改变；个人学习记录、标注草案和原始运行结果继续保存在本地。
+上述历史对照未改变生产 Agent；12/06 的生产接入与评测另见 [集成验收](INTEGRATION.md)。
+审批与权限逻辑保持原实现；原始运行结果保存在本地。
 
 Postgres + pgvector 的逐步操作、表设计及跨段检查见
 [入库实验说明](PGVECTOR_LAB.md)，命令入口为 `store.py preview / ingest / search / verify`。

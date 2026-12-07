@@ -17,7 +17,7 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 from rag.eval_recall import evidence_checks, retrieve_via_docker, validate_dataset, visible_bodies
-from rag.store import prepare, retrieve
+from rag.store import prepare, retrieve, retrieve_hybrid
 
 
 SYSTEM_PROMPT = (
@@ -123,6 +123,7 @@ async def main() -> int:
     parser.add_argument("--query-id", default="Q03")
     parser.add_argument("--baseline", type=Path, help="复用同快照、同查询的真实原始命中")
     parser.add_argument("--docker-container")
+    parser.add_argument("--retrieval", choices=["vector", "hybrid"], default="vector")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     if args.output_dir.exists():
@@ -147,6 +148,8 @@ async def main() -> int:
             raise ValueError("基线快照或 top-k 不一致")
         if baseline["embedding"] != manifest["embedding"]:
             raise ValueError("基线模型配置不一致")
+        if baseline.get("retrieval_mode", "vector") != args.retrieval:
+            raise ValueError("基线检索模式不一致，请用相同 --retrieval")
         cache = {row["query"]: row["raw_hits"] for row in baseline["queries"]}
 
     def execute(arguments):
@@ -156,8 +159,14 @@ async def main() -> int:
             if top_k != 3:
                 raise ValueError("本次对照固定 top_k=3")
             if query not in cache:
-                cache[query] = (retrieve_via_docker(manifest, snapshot, model, chunks, query, args.docker_container)
-                                if args.docker_container else retrieve(manifest, snapshot, model, chunks, query, 3))
+                def vector_search(manifest, snapshot, model, chunks, query, top_k):
+                    return (retrieve_via_docker(manifest, snapshot, model, chunks, query, args.docker_container, top_k)
+                            if args.docker_container else retrieve(manifest, snapshot, model, chunks, query, top_k))
+                if args.retrieval == "hybrid":
+                    with patch("rag.store.retrieve", side_effect=vector_search):
+                        cache[query] = retrieve_hybrid(manifest, snapshot, model, chunks, query, 3)
+                else:
+                    cache[query] = vector_search(manifest, snapshot, model, chunks, query, 3)
             raw_hits.extend(cache[query])
             return cache[query]
 
@@ -172,6 +181,7 @@ async def main() -> int:
 
     args.output_dir.mkdir(parents=True)
     report = {"dataset_id": dataset["dataset_id"], "dataset_sha256": hashlib.sha256(payload).hexdigest(),
+              "retrieval_mode": args.retrieval,
               "snapshot_id": snapshot, "embedding": manifest["embedding"], "query_id": item["id"],
               "question": item["query"], "provider": provider.name, "model": provider.model,
               "created_at_utc": datetime.now(timezone.utc).isoformat(),

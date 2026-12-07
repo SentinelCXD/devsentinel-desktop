@@ -18,7 +18,7 @@ if str(BACKEND) not in sys.path:
 
 from rag.metrics import recall_at_k
 from rag.store import (
-    QUERY_PREFIX, SPLITTER_VERSION, prepare, retrieve, token_count, vector_literal,
+    QUERY_PREFIX, SPLITTER_VERSION, prepare, retrieve, retrieve_hybrid, token_count, vector_literal,
 )
 
 
@@ -56,10 +56,12 @@ def validate_dataset(dataset: dict, snapshot: str, chunks: list) -> None:
             raise ValueError(f"{item['id']} 的部分相关片段未说明支持哪项要求")
 
 
-def retrieve_via_docker(manifest, snapshot, model, chunks, query, container):
+def retrieve_via_docker(manifest, snapshot, model, chunks, query, container, top_k=3):
     """终端未导出密码时走容器本地认证；仍使用同快照的 pgvector 精确排序。"""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", container):
         raise ValueError("容器名格式无效")
+    if type(top_k) is not int or not 1 <= top_k <= len(chunks):
+        raise ValueError("候选数量超出当前语料范围")
     text = QUERY_PREFIX + query
     if token_count(model, text) > model.max_seq_length:
         raise ValueError("查询超出模型 token 上限")
@@ -76,7 +78,7 @@ WITH eligible AS (
 ), hits AS (
     SELECT doc_id, chunk_id, source_path, kind, review_status, context, section,
            char_start, char_end, content, embedding <=> :'query_vector'::vector AS distance
-    FROM eligible ORDER BY distance ASC, doc_id, chunk_id LIMIT 3
+    FROM eligible ORDER BY distance ASC, doc_id, chunk_id LIMIT :top_k
 )
 SELECT json_build_object(
     'chunk_count', (SELECT count(*) FROM eligible),
@@ -89,7 +91,7 @@ ROLLBACK;
                "-v", "ON_ERROR_STOP=1", "-U", "devsentinel", "-d", "devsentinel"]
     for key, value in {
         "snapshot": snapshot, "model_name": config["model"],
-        "model_revision": config["revision"], "query_vector": vector_literal(vector),
+        "model_revision": config["revision"], "query_vector": vector_literal(vector), "top_k": str(top_k),
     }.items():
         command.extend(["-v", f"{key}={value}"])
     completed = subprocess.run(command, input=sql, text=True, capture_output=True, timeout=30)
@@ -155,8 +157,9 @@ def evaluate_hits(item: dict, hits: list[dict]) -> dict:
         "all_evidence_covered": {stage: all(check["covered_by"] for check in values)
                                  for stage, values in checks.items()},
         "raw_hits": hits, "tool_text": tool_text, "ui_text": tool_text[:2000],
-        "body_truncated_chunks": [hit["citation"] for hit in hits
-                                  if len(hit["content"]) > doc_search.BODY_CHAR_LIMIT],
+        "body_truncated_chunks": [citation for citation, body in visible_bodies(tool_text).items()
+                                  if "正文被截断" in body],
+        "omitted_tool_chunks": sorted(set(ranking) - visible_bodies(tool_text).keys()),
     }
 
 
@@ -165,7 +168,7 @@ def write_report(report: dict, directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=False)
     (directory / "results.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     rows = report["queries"]
-    lines = ["# 12/05 · 纯向量检索开发集基线", "",
+    lines = [f"# RAG 检索评测 · {report['retrieval_mode']}", "",
              "六条已读语料上的辅导标注查询；含 AI 修正，不是独立人工标注或未见测试集。", "",
              f"数据集：`{report['dataset_id']}`；标签 SHA-256：`{report['dataset_sha256']}`。", "",
              f"语料：{report['document_count']} 篇、{report['chunk_count']} 块；transport：`{report['transport']}`。", "",
@@ -197,6 +200,7 @@ def main() -> int:
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--docker-container", help="显式选择容器内 psql 的只读连接方式")
+    parser.add_argument("--retrieval", choices=["vector", "hybrid"], default="hybrid")
     parser.add_argument("--validate-only", action="store_true", help="只核对标签、锚点与离线语料，不查看排名")
     args = parser.parse_args()
     if not args.validate_only and not args.output_dir:
@@ -214,14 +218,19 @@ def main() -> int:
         return 0
     rows = []
     for item in dataset["queries"]:
-        if args.docker_container:
-            hits = retrieve_via_docker(manifest, snapshot, model, chunks, item["query"], args.docker_container)
+        def vector_search(manifest, snapshot, model, chunks, query, top_k):
+            return (retrieve_via_docker(manifest, snapshot, model, chunks, query, args.docker_container, top_k)
+                    if args.docker_container else retrieve(manifest, snapshot, model, chunks, query, top_k))
+        if args.retrieval == "hybrid":
+            with patch("rag.store.retrieve", side_effect=vector_search):
+                hits = retrieve_hybrid(manifest, snapshot, model, chunks, item["query"], 3)
         else:
-            hits = retrieve(manifest, snapshot, model, chunks, item["query"], 3)
+            hits = vector_search(manifest, snapshot, model, chunks, item["query"], 3)
         rows.append(evaluate_hits(item, hits))
         print(f"{item['id']} 完成：Recall@1={rows[-1]['recall_at_1']:.4f}，Recall@3={rows[-1]['recall_at_3']:.4f}")
     report = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "retrieval_mode": args.retrieval,
         "dataset_id": dataset["dataset_id"], "dataset_sha256": hashlib.sha256(payload).hexdigest(),
         "dataset_review_status": dataset["review_status"], "limitations": dataset["review_limitations"],
         "snapshot_id": snapshot, "embedding": manifest["embedding"], "splitter": SPLITTER_VERSION,

@@ -95,6 +95,7 @@ HF_HUB_OFFLINE=1 rag/.venv/bin/python rag/eval_recall.py \
 LLM_API_KEY=offline-placeholder HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false \
   rag/.venv/bin/python rag/eval_recall.py \
   --dataset rag/eval/queries-guided-v1.json \
+  --retrieval vector \
   --docker-container devsentinel-lab-postgres-1 \
   --output-dir rag/runs/vector-new-run
 ```
@@ -120,3 +121,6 @@ HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false rag/.venv/bin/python rag/compare_r
 原计分练习的 11 项检查已转入 pytest，固定标签另有不依赖模型、数据库或私人运行产物的
 原文校验测试。入库前后端全量 **124 passed**；无 `.env`、个人练习或运行产物的干净副本中，
 新增评测测试 **24 passed**。未实现关键词/RRF 或 reranker，未修复现有 600 字正文截断。
+
+以上为 12/05 历史实验状态。12/06 的混合检索、生产上下文管理与最终回归见
+[INTEGRATION.md](INTEGRATION.md)；新评测入口默认 hybrid，复现原纯向量配置需显式加 `--retrieval vector`。

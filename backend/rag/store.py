@@ -1,4 +1,4 @@
-"""把检索实验独立于 Agent，便于先检查入库、出处及跨段证据覆盖。
+"""共享语料准备与检索，确保 Agent 和离线评测使用同一快照和排序实现。
 
 在 backend/ 下运行；preview 不连接数据库，其余命令使用本地 Postgres。
 模型只从已有缓存加载，数据库密码从 DEVSENTINEL_DB_PASSWORD 读取。
@@ -12,12 +12,20 @@ import os
 from pathlib import Path
 import re
 import sys
+from threading import RLock
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rag.ranking import bm25, rrf
 
 
 ROOT = Path(__file__).resolve().parent
 DIMENSIONS = 512
 QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
 SPLITTER_VERSION = "h2-paragraph-v1"
+_PREPARE_LOCK = RLock()
+_MODEL_CACHE: dict[tuple, object] = {}
+_PREPARED: tuple | None = None
 VERIFY_QUERY = (
     "订单获取连接超时和503与POOL_MAX从10改为1有什么关系？"
     "结合日志和提交日期，还缺什么证据才能确认部署因果？"
@@ -132,16 +140,26 @@ def token_count(model, text: str) -> int:
     return len(model.tokenizer(text, truncation=False, verbose=False)["input_ids"])
 
 
-def prepare():
+def prepare() -> tuple:
+    """按内容快照失效分块缓存，模型按版本复用，避免每次查询重复加载。"""
+    global _PREPARED
     manifest, documents, snapshot = read_corpus()
-    model = load_model(manifest)
-    fits = lambda text: token_count(model, text) <= model.max_seq_length
-    chunks = [
-        chunk
-        for item, text in documents
-        for chunk in split_document(item, text, manifest["status"], fits)
-    ]
-    return manifest, documents, snapshot, model, chunks
+    with _PREPARE_LOCK:
+        if _PREPARED is not None and _PREPARED[2] == snapshot:
+            return _PREPARED
+        config = manifest["embedding"]
+        key = (str(ROOT), config["model"], config["revision"])
+        if key not in _MODEL_CACHE:
+            # 只留当前模型，避免配置反复变化导致进程内模型无限积累。
+            model = load_model(manifest)
+            _MODEL_CACHE.clear()
+            _MODEL_CACHE[key] = model
+        model = _MODEL_CACHE[key]
+        fits = lambda text: token_count(model, text) <= model.max_seq_length
+        chunks = [chunk for item, text in documents
+                  for chunk in split_document(item, text, manifest["status"], fits)]
+        _PREPARED = (manifest, documents, snapshot, model, chunks)
+        return _PREPARED
 
 
 def vector_literal(vector) -> str:
@@ -250,6 +268,44 @@ def retrieve(manifest, snapshot, model, chunks, query: str, top_k: int) -> list[
         row["citation"] = row["doc_id"] + "#" + row["chunk_id"]
         row["similarity"] = 1.0 - row["distance"]
     return results
+
+
+def retrieve_hybrid(manifest: dict, snapshot: str, model, chunks: list[Chunk], query: str, top_k: int) -> list[dict]:
+    """融合语义与精确线索；显式块 ID 支持针对缺口补查，不修改语料或标签。"""
+    if not query.strip() or not 1 <= top_k <= 5:
+        raise ValueError("需要非空查询及 1–5 的 top_k")
+    catalog = {chunk.doc_id + "#" + chunk.chunk_id: chunk for chunk in chunks}
+    requested = list(dict.fromkeys(re.findall(r"[a-z][a-z0-9-]*#H\d+(?:\.p\d+)?", query)))
+    if requested:
+        hits = [{**asdict(catalog[citation]), "citation": citation, "similarity": None,
+                 "retrieval_method": "exact_citation"}
+                for citation in requested if citation in catalog][:top_k]
+    else:
+        pool = min(len(chunks), max(12, top_k * 4))
+        if pool == 0:
+            return []
+        vectors = retrieve(manifest, snapshot, model, chunks, query, pool)
+        lexical = bm25(query, {citation: chunk.embedding_text for citation, chunk in catalog.items()}, pool)
+        vector_ids = [hit["citation"] for hit in vectors]
+        keyword_ids = [citation for citation, _ in lexical]
+        by_id = {hit["citation"]: hit for hit in vectors}
+        hits = []
+        for citation, score in rrf([vector_ids, keyword_ids], top_k):
+            hit = dict(by_id.get(citation, {**asdict(catalog[citation]),
+                                          "citation": citation, "similarity": None}))
+            hit.update(retrieval_method="bm25_rrf", rrf_score=score,
+                       vector_rank=vector_ids.index(citation) + 1 if citation in vector_ids else None,
+                       keyword_rank=keyword_ids.index(citation) + 1 if citation in keyword_ids else None)
+            hits.append(hit)
+    for hit in hits:
+        # 提供同小节分片的名称，模型可按 ID 补查；名称不冒充已提供正文。
+        root = hit["chunk_id"].split(".p")[0]
+        hit["related_citations"] = [citation for citation, chunk in catalog.items()
+                                    if chunk.doc_id == hit["doc_id"]
+                                    and chunk.chunk_id.split(".p")[0] == root
+                                    and citation != hit["citation"]]
+        hit["snapshot_id"] = snapshot
+    return hits
 
 
 def check_evidence(documents, hits: list[dict]) -> list[dict]:

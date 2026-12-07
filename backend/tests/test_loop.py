@@ -144,8 +144,8 @@ def test_single_tool_call_full_cycle(wire):
     assert tool_msgs[0]["tool_call_id"] == "call_1"
     assert tool_msgs[0]["content"] == "[ok] search_code"
     # assistant 原话（含 tool_calls）也要回填，否则下一轮协议报错——
-    # loop 直接 append 响应 message 对象（SimpleNamespace，带 tool_calls 属性）
-    assert any(getattr(m, "tool_calls", None) for m in llm.requests[1]["messages"])
+    # 原始轨迹保留响应对象；请求副本转换为协议字典。
+    assert any(m.get("tool_calls") for m in llm.requests[1]["messages"])
 
 
 def test_search_docs_real_dispatch_reaches_next_model_round(wire, monkeypatch):
@@ -196,6 +196,51 @@ def test_search_docs_real_dispatch_reaches_next_model_round(wire, monkeypatch):
     assert "缺少部署映射" in tool_msgs[0]["content"]
     assert "draft_pending_human_review" in tool_msgs[0]["content"]
     assert any(item["function"]["name"] == "search_docs" for item in llm.requests[0]["tools"])
+
+
+def test_real_context_compression_reaches_next_round_preserving_evidence(wire, monkeypatch):
+    llm, tools = wire
+    monkeypatch.setattr(loop, "CONTEXT_MAX_BYTES", 5000)
+    monkeypatch.setattr(loop, "tool_schemas", lambda: [])
+    evidence = "source.log:800 ERROR POOL_MAX=1 timeout"
+    tools.results = {"read_log": "heartbeat\n" * 2000 + evidence}
+    llm.script = [_resp(tool_calls=[_tc("long", "read_log", "{}")]), _resp(content="证据不足，需配置版本")]
+    events = _run(loop.agent_loop("查 POOL_MAX timeout"))
+    body = _tool_msgs(llm.requests[1])[0]["content"]
+    assert evidence in body
+    assert "正文被截断" in body
+    assert len(body) < len(tools.results["read_log"])
+    assert _tool_msgs(llm.requests[1])[0]["tool_call_id"] == "long"
+    assert events[-1]["type"] == "content"
+
+
+def test_unprovided_citation_gets_one_repair_round(wire):
+    llm, _ = wire
+    llm.script = [_resp(content="根因见 missing#H1"), _resp(content="目前证据不足，需补查运行日志。")]
+    events = _run(loop.agent_loop("诊断"))
+    assert len(llm.requests) == 2
+    assert "引用核对" in llm.requests[1]["messages"][-1]["content"]
+    assert events[-1]["text"] == "目前证据不足，需补查运行日志。"
+
+
+def test_repeated_unprovided_citation_returns_evidence_insufficient(wire):
+    llm, _ = wire
+    llm.script = [_resp(content="见 missing#H1"), _resp(content="仍见 missing#H1")]
+    events = _run(loop.agent_loop("诊断"))
+    assert len(llm.requests) == 2
+    assert events[-1]["text"].startswith("[证据不足]")
+
+
+def test_citation_repair_can_fetch_missing_body_then_answer(wire):
+    llm, tools = wire
+    tools.results = {"search_docs": "Citation: demo#H2\nContent: 缺少运行版本，不能确认\nSimilarity: 0.8"}
+    llm.script = [_resp(content="见 demo#H2"),
+                  _resp(tool_calls=[_tc("fix", "search_docs", '{"query":"demo#H2"}')]),
+                  _resp(content="不能确认当前故障，见 demo#H2。")]
+    events = _run(loop.agent_loop("诊断"))
+    assert len(llm.requests) == 3
+    assert len(tools.calls) == 1
+    assert events[-1]["text"] == "不能确认当前故障，见 demo#H2。"
 
 
 def test_thought_emitted_before_tool_calls(wire):

@@ -49,14 +49,21 @@ def test_duplicate_relevant_chunks_differ_from_complete_evidence():
     assert row["all_evidence_covered"] == {"raw": True, "tool": True, "ui": True}
 
 
-@pytest.mark.parametrize("padding, visible", [(610, True), (910, False)])
-def test_body_truncation_is_not_a_retrieval_failure(padding, visible):
+@pytest.mark.parametrize("padding, truncated", [(610, False), (910, True)])
+def test_excerpt_preserves_tail_evidence_without_changing_recall(padding, truncated):
     item = make_item(["a#H1"], [requirement("边界", "a#H1", "末尾证据")])
     row = evaluate_hits(item, [make_hit("a#H1", "甲" * padding + "末尾证据")])
     assert row["recall_at_3"] == 1.0
-    assert row["all_evidence_covered"] == {"raw": True, "tool": visible, "ui": visible}
-    assert ("正文被截断" in row["tool_text"]) is (not visible)
-    assert row["body_truncated_chunks"] == ([] if visible else ["a#H1"])
+    assert row["all_evidence_covered"] == {"raw": True, "tool": True, "ui": True}
+    assert ("正文被截断" in row["tool_text"]) is truncated
+    assert row["body_truncated_chunks"] == (["a#H1"] if truncated else [])
+
+
+def test_excerpt_loss_still_shows_as_coverage_failure():
+    item = make_item(["a#H1"], [requirement("中间", "a#H1", "中间证据")])
+    row = evaluate_hits(item, [make_hit("a#H1", "甲" * 1000 + "中间证据" + "乙" * 1000)])
+    assert row["recall_at_3"] == 1.0
+    assert row["all_evidence_covered"] == {"raw": True, "tool": False, "ui": False}
 
 
 def test_ui_truncation_does_not_imply_model_tool_text_lost_evidence():
