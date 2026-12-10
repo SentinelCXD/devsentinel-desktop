@@ -122,7 +122,9 @@ def test_same_graph_replans_and_appends_only_new_records():
     assert planner_inputs[1]["evidence"] == assessor_inputs[0]["evidence"]
     assert planner_inputs[1]["gaps"] == ["运行版本"]
     assert len(result["evidence"]) == result["steps_used"] == 2
-    assert len(result["events"]) == 5  # 两对工具事件及最终报告
+    assert [e["type"] for e in result["events"]] == [
+        "step", "tool_call", "tool_result", "step", "tool_call", "tool_result", "step", "content",
+    ]
     assert result["conclusion_status"] == "insufficient"
     assert result["stop_reason"] == "no_available_investigation"
 

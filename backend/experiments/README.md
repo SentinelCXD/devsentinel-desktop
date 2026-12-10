@@ -47,8 +47,44 @@ reporter 校验 E 编号是否确实存在；引用内容是否支持结论仍�
 其他工具的结果不影响它。达到两次后，本次诊断不再调用该工具。新计划和旧的剩余计划均会过滤停用工具；
 跳过计划项不产生工具调用事件，也不消耗调查次数。可执行计划被清空时，仍可调查则重规划，
 否则进入报告；规划节点未提供可执行行动时同样收尾。
-工具事件在执行节点结束后可见，尚未接入前端 SSE。`tool_result` 事件沿用 2000 字符展示上限，
-证据记录保留工具返回的完整 observation。
+执行节点通过 `custom` 在工具执行前后分别发送调用与结果，并在返回值中追加相同事件供 state 保存。
+每次调查前发送 `step`，报告节点发送独立步骤及校验后的 `content`；调用和结果之间不切换步骤，
+以兼容现有时间线只在最后一步中查找工具结果的规则。`tool_result` 沿用 2000 字符展示上限，
+证据记录保留工具返回的完整 observation。`updates` 中的事件不得再次转发给 UI。
+
+`graph_sse.py` 将图的 custom 数据转换为既有业务事件，外层在正常收尾或已处理异常后追加 `done`。
+取消不被转换成正常收尾。本适配器限定于当前没有 interrupt 的只读实验图，尚未实现会话恢复、
+事件持久化补发或连接断开后继续执行。
+
+## 独立 SSE 与 UI 实验
+
+从 `backend` 启动独立服务，复用前端原有诊断请求格式：
+
+```bash
+.venv/bin/python -m experiments.run_graph_sse --serve --port 8001 --delay 2
+```
+
+默认使用本地 `eval/runs/20261209_sse_mapping/baseline/` 中记录的模型输出与工具结果，重新执行实际图。
+每个工具人为等待 2 秒，以观察调用事件提前出现。该目录为忽略的本地实验产物；其他环境须用
+`--baseline` 指定包含 `input.json`、`model_calls.json`、`tool_trace.json` 的已有运行目录。
+固定模式的请求内容须与 `input.json` 中的完整 question 相同；不是新的真实模型或现场工具诊断。
+
+前端仍请求 8000，本次通过独立浏览器页内的 fetch 探针将该诊断请求转向 8001，响应字节保持原样。
+无需改动生产服务或前端源码。浏览器刷新会移除探针；复现时需重新安装该页的实验探针。
+本地运行记录中的 `ui-probe.js`、`ui-probe.json` 和 `report.md` 保存接线方式与证据。
+报告引用不存在的 E99 的失败变式见本地 `failure-report.md`：应发 error、不发 content，并保留已有调查。
+该变式发现时间线曾将无工具的已结束步骤误标为“给出结论”，现使用“无工具调用”描述实际记录。
+
+命令行运行、真实采样分别为：
+
+```bash
+.venv/bin/python -m experiments.run_graph_sse --delay 0
+.venv/bin/python -m experiments.run_graph_sse --live --timeout 300
+```
+
+`--live` 使用既有真实模型配置与本地只读工具，可能与固定轨迹产生不同结果；未指定时不请求模型。
+产物包括 input/origin、events 与 SSE 帧、接收时刻、节点更新、最终 state、工具调用和核对摘要。
+实验代码使用 Python 3.11+ 的超时上下文；当前验证环境为 Python 3.14。
 
 运行时给 LangGraph 的节点执行上限留出余量；`max_steps` 只计算工具调查次数，
 LangGraph 的 `recursion_limit` 还计算规划、评估和守卫节点所在的 super-step：

@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import StreamWriter
 
 
 class PlanItem(TypedDict):
@@ -99,7 +100,8 @@ def existing_dispatch(name: str, arguments: dict) -> str:
     return call_tool(name, arguments)
 
 
-async def execute_one(state: InvestigationState, dispatch: Dispatch) -> dict:
+async def execute_one(state: InvestigationState, dispatch: Dispatch,
+                      writer: StreamWriter | None = None) -> dict:
     """只返回新增记录，使追加 reducer 不会重复保存历史。"""
     remaining_plan = executable_plan(state)
     if state["steps_used"] >= state["max_steps"] or not remaining_plan:
@@ -108,7 +110,9 @@ async def execute_one(state: InvestigationState, dispatch: Dispatch) -> dict:
     call_id = uuid4().hex
     call_event = {"type": "tool_call", "id": call_id, "name": item["tool"],
                   "args": json.dumps(item["args"], ensure_ascii=False)}
-    # 与生产循环一样，同步 I/O 交给线程；事件在本节点返回后统一可见。
+    if writer is not None:
+        writer(call_event)
+    # 与生产循环一样，同步 I/O 交给线程；custom 让调用先于结果对消费者可见。
     if item["tool"] not in READ_TOOLS:
         result = f"[错误] 本实验不提供工具: {item['tool']}"
     else:
@@ -124,6 +128,8 @@ async def execute_one(state: InvestigationState, dispatch: Dispatch) -> dict:
         failures[name] = 0
     result_event = {"type": "tool_result", "id": call_id,
                     "name": item["tool"], "result": result[:2000]}
+    if writer is not None:
+        writer(result_event)
     return {
         "plan": remaining_plan[1:], "steps_used": state["steps_used"] + 1,
         "evidence": [{"evidence_id": f"E{state['steps_used'] + 1}",
@@ -141,16 +147,24 @@ def build_graph(planner: Planner, assessor: Assessor, reporter: Reporter,
         remaining = await planner(deepcopy(state))
         return {"plan": remaining}
 
-    async def execute(state):
-        return await execute_one(state, dispatch)
+    async def execute(state, writer: StreamWriter):
+        step = {"type": "step", "name": f"investigate_{state['steps_used'] + 1}",
+                "label": f"第 {state['steps_used'] + 1} 次工具调查"}
+        writer(step)
+        update = await execute_one(state, dispatch, writer)
+        return {**update, "events": [step, *update["events"]]}
 
     async def review(state):
         assessment = await assessor(deepcopy(state))
         return review_update(state, assessment)
 
-    async def report(state):
+    async def report(state, writer: StreamWriter):
+        step = {"type": "step", "name": "report", "label": "综合已有证据"}
+        writer(step)
         answer = await reporter(deepcopy(state))
-        return {"answer": answer, "events": [{"type": "content", "text": answer}]}
+        event = {"type": "content", "text": answer}
+        writer(event)
+        return {"answer": answer, "events": [step, event]}
 
     def entry_guard(state):
         if state["steps_used"] >= state["max_steps"]:

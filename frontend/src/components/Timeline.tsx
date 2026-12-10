@@ -55,9 +55,9 @@ function StepItem({ step, index, isLast }: { step: TimelineStep; index: number; 
   const [open, setOpen] = useState(true);
   const running = step.status === 'running';
   const duration = step.endedAt ? formatDuration(step.endedAt - step.startedAt) : null;
-  // 一轮调用结束时没带工具：模型这一轮直接生成了最终答复
-  const isAnswerRound = step.status === 'done' && step.tools.length === 0 && !step.thought;
-  const hasBody = step.thought || step.tools.length > 0 || step.outputs.length > 0 || isAnswerRound;
+  // 没有工具记录不能证明答案生成成功，异常和取消也会关闭步骤。
+  const isEmptyStep = step.status === 'done' && step.tools.length === 0 && !step.thought && step.outputs.length === 0;
+  const hasBody = step.thought || step.tools.length > 0 || step.outputs.length > 0 || isEmptyStep;
 
   return (
     <li className="relative pb-4 pl-8 last:pb-0">
@@ -78,8 +78,8 @@ function StepItem({ step, index, isLast }: { step: TimelineStep; index: number; 
       >
         <span className="font-medium text-zinc-200">{step.label}</span>
         {step.tools.length > 0 && <span className="text-[11px] text-zinc-500">· {step.tools.length} 次工具调用</span>}
-        {isAnswerRound && (
-          <span className="rounded px-1.5 py-0.5 text-[10px] text-emerald-300/90 ring-1 ring-emerald-500/30">给出结论</span>
+        {isEmptyStep && (
+          <span className="rounded px-1.5 py-0.5 text-[10px] text-zinc-400 ring-1 ring-zinc-700">无工具调用</span>
         )}
         <span className="ml-auto font-mono text-[11px] text-zinc-600 tabular-nums">{running ? '进行中…' : duration}</span>
         {hasBody && <span className={`text-zinc-600 transition-transform ${open ? 'rotate-90' : ''}`}>›</span>}
@@ -90,7 +90,7 @@ function StepItem({ step, index, isLast }: { step: TimelineStep; index: number; 
           {step.thought && (
             <p className="border-l border-violet-500/40 pl-3 text-xs leading-5 whitespace-pre-wrap text-zinc-400">{step.thought}</p>
           )}
-          {isAnswerRound && <p className="text-xs text-zinc-500">模型本轮未调用工具，直接生成最终答复（见下方输出面板）</p>}
+          {isEmptyStep && <p className="text-xs text-zinc-500">该步骤未记录工具调用。诊断内容与错误见页面对应区域。</p>}
           {step.tools.map((tool, i) => (
             <ToolRow key={tool.id ?? i} tool={tool} />
           ))}
