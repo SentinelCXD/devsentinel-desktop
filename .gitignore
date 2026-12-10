@@ -15,6 +15,9 @@ demo.py
 
 AI_AGENT_STUDY_PLAN.md
 
+# 本地产品规划
+/docs/ROADMAP.md
+
 # 个人 Python / Agent 复测记录
 /backend/practice_agent_retest.py
 /backend/practice_search_docs.py
