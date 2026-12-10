@@ -1,0 +1,6 @@
+# 仅用于隔离的跨进程恢复实验；不接入生产图或审批。
+-r requirements-plan-execute.txt
+-r requirements-tool-compare.txt
+langgraph-checkpoint-sqlite==3.1.3
+aiosqlite==0.22.1
+sqlite-vec==0.1.9

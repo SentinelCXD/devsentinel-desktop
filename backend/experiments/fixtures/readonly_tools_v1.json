@@ -1,0 +1,95 @@
+{
+  "fixture_version": "1.0.0",
+  "scope": "合成资料与脚本化模型请求，用于跨框架核对工具执行和结果回传；不访问现场文件、网络或模型服务。",
+  "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+  "tools": [
+    {
+      "name": "read_log",
+      "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "enum": ["order-service"],
+            "description": "此 fixture 仅提供 order-service 的合成日志。"
+          },
+          "max_lines": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
+          }
+        },
+        "required": ["service", "max_lines"],
+        "additionalProperties": false
+      },
+      "fixed_result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+    },
+    {
+      "name": "search_code",
+      "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "enum": ["POOL_MAX"],
+            "description": "此 fixture 的固定查询词为 POOL_MAX。"
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      },
+      "fixed_result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+    }
+  ],
+  "cases": [
+    {
+      "name": "success",
+      "requests": [
+        {
+          "id": "success_log_01",
+          "name": "read_log",
+          "args": {"service": "order-service", "max_lines": 20},
+          "expected_valid": true
+        },
+        {
+          "id": "success_code_02",
+          "name": "search_code",
+          "args": {"query": "POOL_MAX"},
+          "expected_valid": true
+        }
+      ],
+      "expected_body_executions": 2
+    },
+    {
+      "name": "invalid_then_repair",
+      "requests": [
+        {
+          "id": "repair_log_01",
+          "name": "read_log",
+          "args": {"service": "order-service", "max_lines": 0},
+          "expected_valid": false,
+          "expected_error": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+        },
+        {
+          "id": "repair_log_02",
+          "name": "read_log",
+          "args": {"service": "order-service", "max_lines": 20},
+          "expected_valid": true
+        },
+        {
+          "id": "repair_code_03",
+          "name": "search_code",
+          "args": {"query": "POOL_MAX"},
+          "expected_valid": true
+        }
+      ],
+      "expected_body_executions": 2
+    }
+  ],
+  "expected_final_text": "已见事实：合成日志记录 req-demo 等待数据库连接 3000ms 后超时，pool_max=1；合成源码默认 POOL_MAX 为 1。候选机制：连接池容量较小可能导致等待。未确认项：并发量、连接持有情况，以及这份源码与运行版本的映射，尚不能确认本次根因。"
+}
