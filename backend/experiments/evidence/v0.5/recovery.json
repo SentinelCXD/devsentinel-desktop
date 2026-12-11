@@ -1,0 +1,284 @@
+{
+  "recorded_at": "2026-12-11T13:20:23.028888+08:00",
+  "source_revision": "8efbec190a832ab3a8ccb64810cbf8af91a6f418",
+  "python": "3.14.10",
+  "versions": {
+    "langgraph": "1.2.25",
+    "langchain-core": "1.9.2",
+    "langgraph-checkpoint": "4.3.2",
+    "langgraph-checkpoint-sqlite": "3.1.3",
+    "jsonschema": "4.26.0",
+    "openai": "2.54.0"
+  },
+  "scope": "独立 START → read_log → review → END 只读小图；SQLite checkpointer、durability=sync；start/resume 分别运行于新进程。",
+  "reproduce": ".venv/bin/python -m experiments.run_recovery_boundary --output-dir eval/runs/reproduced_v05/recovery",
+  "limitations": [
+    "受控异常与静态 interrupt_after，不是动态 interrupt 审批实验。",
+    "干净进程退出，不包含 SIGKILL、断电或数据库故障。",
+    "未验证业务副作用幂等、生产审批恢复、PostgresSaver 或调查图恢复。",
+    "最终 evidence 数不能替代 execution.jsonl 中的函数体实际执行次数。"
+  ],
+  "cases": [
+    {
+      "mode": "before_commit",
+      "summary": {
+        "mode": "before_commit",
+        "tool_body_executions": 2,
+        "saved_next_before_resume": [
+          "read_log"
+        ],
+        "checks": {
+          "different_processes": true,
+          "same_thread": true,
+          "resume_uses_none_input": true,
+          "checkpoint_next_matches_boundary": true,
+          "checkpoint_evidence_matches_boundary": true,
+          "new_process_loaded_checkpoint": true,
+          "body_count_matches": true,
+          "final_evidence_not_duplicated": true,
+          "review_ran_once_with_evidence": true,
+          "final_graph_completed": true
+        }
+      },
+      "start": {
+        "pid": 64990,
+        "mode": "before_commit",
+        "phase": "start",
+        "thread_id": "readonly-before_commit",
+        "input_kind": "new_input",
+        "before": {
+          "values": {},
+          "next": []
+        },
+        "after": {
+          "values": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "evidence": [],
+            "reviewed": false
+          },
+          "next": [
+            "read_log"
+          ],
+          "config": {
+            "configurable": {
+              "thread_id": "readonly-before_commit",
+              "checkpoint_ns": "",
+              "checkpoint_id": "1f1f5223-8eb3-6aaa-8000-34a1050fd7d1"
+            }
+          }
+        },
+        "controlled_error": "合成工具已返回，故意在节点状态返回前失败"
+      },
+      "resume": {
+        "pid": 64998,
+        "mode": "before_commit",
+        "phase": "resume",
+        "thread_id": "readonly-before_commit",
+        "input_kind": "None",
+        "before": {
+          "values": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "evidence": [],
+            "reviewed": false
+          },
+          "next": [
+            "read_log"
+          ]
+        },
+        "after": {
+          "values": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "evidence": [
+              {
+                "tool": "read_log",
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              }
+            ],
+            "reviewed": true
+          },
+          "next": [],
+          "config": {
+            "configurable": {
+              "thread_id": "readonly-before_commit",
+              "checkpoint_ns": "",
+              "checkpoint_id": "1f1f5223-9824-6b0c-8002-c5d80ba8b26a"
+            }
+          }
+        },
+        "controlled_error": null
+      },
+      "executions": [
+        {
+          "pid": 64990,
+          "phase": "start",
+          "event": "tool_body",
+          "name": "read_log",
+          "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+        },
+        {
+          "pid": 64998,
+          "phase": "resume",
+          "event": "tool_body",
+          "name": "read_log",
+          "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+        },
+        {
+          "pid": 64998,
+          "phase": "resume",
+          "event": "review",
+          "evidence_count": 1
+        }
+      ],
+      "sources": [
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/before_commit/summary.json",
+          "sha256": "8a231550ba09ec99b65eada0ca5c106892878e94afff108836eab92d11718c2e"
+        },
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/before_commit/start.json",
+          "sha256": "01b217b77dcbfe415b564d1c3a314ef0543b21183952c2c7ac38439467b43e7d"
+        },
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/before_commit/resume.json",
+          "sha256": "e0198b48bf01e2a4eddc0ff59a66845620310d5859b2e8042c954ebb2862efee"
+        },
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/before_commit/execution.jsonl",
+          "sha256": "f16effaef2d3f7346c02f0c3af62fce612c38ca4e9e56a76f90129883254d139"
+        }
+      ]
+    },
+    {
+      "mode": "after_commit",
+      "summary": {
+        "mode": "after_commit",
+        "tool_body_executions": 1,
+        "saved_next_before_resume": [
+          "review"
+        ],
+        "checks": {
+          "different_processes": true,
+          "same_thread": true,
+          "resume_uses_none_input": true,
+          "checkpoint_next_matches_boundary": true,
+          "checkpoint_evidence_matches_boundary": true,
+          "new_process_loaded_checkpoint": true,
+          "body_count_matches": true,
+          "final_evidence_not_duplicated": true,
+          "review_ran_once_with_evidence": true,
+          "final_graph_completed": true
+        }
+      },
+      "start": {
+        "pid": 65000,
+        "mode": "after_commit",
+        "phase": "start",
+        "thread_id": "readonly-after_commit",
+        "input_kind": "new_input",
+        "before": {
+          "values": {},
+          "next": []
+        },
+        "after": {
+          "values": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "evidence": [
+              {
+                "tool": "read_log",
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              }
+            ],
+            "reviewed": false
+          },
+          "next": [
+            "review"
+          ],
+          "config": {
+            "configurable": {
+              "thread_id": "readonly-after_commit",
+              "checkpoint_ns": "",
+              "checkpoint_id": "1f1f5223-a137-63de-8001-032a50f5669f"
+            }
+          }
+        },
+        "controlled_error": null
+      },
+      "resume": {
+        "pid": 65003,
+        "mode": "after_commit",
+        "phase": "resume",
+        "thread_id": "readonly-after_commit",
+        "input_kind": "None",
+        "before": {
+          "values": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "evidence": [
+              {
+                "tool": "read_log",
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              }
+            ],
+            "reviewed": false
+          },
+          "next": [
+            "review"
+          ]
+        },
+        "after": {
+          "values": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "evidence": [
+              {
+                "tool": "read_log",
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              }
+            ],
+            "reviewed": true
+          },
+          "next": [],
+          "config": {
+            "configurable": {
+              "thread_id": "readonly-after_commit",
+              "checkpoint_ns": "",
+              "checkpoint_id": "1f1f5223-a9bd-636e-8002-714a7e7e4241"
+            }
+          }
+        },
+        "controlled_error": null
+      },
+      "executions": [
+        {
+          "pid": 65000,
+          "phase": "start",
+          "event": "tool_body",
+          "name": "read_log",
+          "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+        },
+        {
+          "pid": 65003,
+          "phase": "resume",
+          "event": "review",
+          "evidence_count": 1
+        }
+      ],
+      "sources": [
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/after_commit/summary.json",
+          "sha256": "7abc8ec1df244f4075777b2f83d5c35066f3928d8d1dd21fa5b9c565d60b458f"
+        },
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/after_commit/start.json",
+          "sha256": "dfd0cd783d3398ac726b17c9e4ee8246722aa5f5f2e99b668faa9ad02a350879"
+        },
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/after_commit/resume.json",
+          "sha256": "d99e7a8a5dc8f6469c350b2f4c69d3b354057d5d7dd64fc3eca661c6b3a7df57"
+        },
+        {
+          "path": "eval/runs/20261211_acceptance/recovery/after_commit/execution.jsonl",
+          "sha256": "f12bddc2cdc677d4897397f4af6ba04ac788f7cf53d181c70bca0608a860665d"
+        }
+      ]
+    }
+  ]
+}

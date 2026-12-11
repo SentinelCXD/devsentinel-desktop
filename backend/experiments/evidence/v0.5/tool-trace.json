@@ -1,0 +1,941 @@
+{
+  "recorded_at": "2026-12-11T13:20:23.028888+08:00",
+  "source_revision": "8efbec190a832ab3a8ccb64810cbf8af91a6f418",
+  "python": "3.14.10",
+  "versions": {
+    "langgraph": "1.2.25",
+    "langchain-core": "1.9.2",
+    "langgraph-checkpoint": "4.3.2",
+    "langgraph-checkpoint-sqlite": "3.1.3",
+    "jsonschema": "4.26.0",
+    "openai": "2.54.0"
+  },
+  "scope": "实际生产手写循环和实际只读调查图；模型策略与工具返回均为确定性合成 fixture，不请求 provider。",
+  "projection": "保留全部业务事件、分发尝试、函数体调用与各次决策输入的消息或相关 state 字段；省略逐次耗时和重复的图 events/state 全量副本。checks 为原始审计输出。",
+  "reproduce": ".venv/bin/python -m experiments.run_tool_compare --repeats 3 --output-dir eval/runs/reproduced_v05/tool_compare",
+  "fixture": {
+    "fixture_version": "1.0.0",
+    "scope": "合成资料与脚本化模型请求，用于跨框架核对工具执行和结果回传；不访问现场文件、网络或模型服务。",
+    "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+    "tools": [
+      {
+        "name": "read_log",
+        "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
+        "input_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "string",
+              "enum": [
+                "order-service"
+              ],
+              "description": "此 fixture 仅提供 order-service 的合成日志。"
+            },
+            "max_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
+            }
+          },
+          "required": [
+            "service",
+            "max_lines"
+          ],
+          "additionalProperties": false
+        },
+        "fixed_result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+      },
+      {
+        "name": "search_code",
+        "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
+        "input_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "enum": [
+                "POOL_MAX"
+              ],
+              "description": "此 fixture 的固定查询词为 POOL_MAX。"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        },
+        "fixed_result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+      }
+    ],
+    "cases": [
+      {
+        "name": "success",
+        "requests": [
+          {
+            "id": "success_log_01",
+            "name": "read_log",
+            "args": {
+              "service": "order-service",
+              "max_lines": 20
+            },
+            "expected_valid": true
+          },
+          {
+            "id": "success_code_02",
+            "name": "search_code",
+            "args": {
+              "query": "POOL_MAX"
+            },
+            "expected_valid": true
+          }
+        ],
+        "expected_body_executions": 2
+      },
+      {
+        "name": "invalid_then_repair",
+        "requests": [
+          {
+            "id": "repair_log_01",
+            "name": "read_log",
+            "args": {
+              "service": "order-service",
+              "max_lines": 0
+            },
+            "expected_valid": false,
+            "expected_error": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+          },
+          {
+            "id": "repair_log_02",
+            "name": "read_log",
+            "args": {
+              "service": "order-service",
+              "max_lines": 20
+            },
+            "expected_valid": true
+          },
+          {
+            "id": "repair_code_03",
+            "name": "search_code",
+            "args": {
+              "query": "POOL_MAX"
+            },
+            "expected_valid": true
+          }
+        ],
+        "expected_body_executions": 2
+      }
+    ],
+    "expected_final_text": "已见事实：合成日志记录 req-demo 等待数据库连接 3000ms 后超时，pool_max=1；合成源码默认 POOL_MAX 为 1。候选机制：连接池容量较小可能导致等待。未确认项：并发量、连接持有情况，以及这份源码与运行版本的映射，尚不能确认本次根因。"
+  },
+  "comparison_summary": {
+    "mode": "scripted_model_fixed_tools",
+    "repeats": 3,
+    "fixture_sha256": "66c787c55a5c2af451af8691f6f9f8c265d02319c8da285583c87cec7604c77c",
+    "versions": {
+      "langgraph": "1.2.25",
+      "langchain-core": "1.9.2",
+      "jsonschema": "4.26.0",
+      "openai": "2.54.0"
+    },
+    "runs": [
+      {
+        "case": "success",
+        "engine": "handwritten",
+        "requests": 2,
+        "results": 2,
+        "body_calls": 2,
+        "decision_calls": 3,
+        "validation_failures": 0,
+        "median_ms": 0.5421249952632934,
+        "samples_ms": [
+          0.5421249952632934,
+          0.5468750023283064,
+          0.5078749964013696
+        ],
+        "passed": true
+      },
+      {
+        "case": "success",
+        "engine": "graph",
+        "requests": 2,
+        "results": 2,
+        "body_calls": 2,
+        "decision_calls": 5,
+        "validation_failures": 0,
+        "median_ms": 4.330290976213291,
+        "samples_ms": [
+          4.935125005431473,
+          4.330290976213291,
+          4.30979099473916
+        ],
+        "passed": true
+      },
+      {
+        "case": "invalid_then_repair",
+        "engine": "handwritten",
+        "requests": 3,
+        "results": 3,
+        "body_calls": 2,
+        "decision_calls": 4,
+        "validation_failures": 1,
+        "median_ms": 0.6923330074641854,
+        "samples_ms": [
+          0.71308299084194,
+          0.6923330074641854,
+          0.677208008710295
+        ],
+        "passed": true
+      },
+      {
+        "case": "invalid_then_repair",
+        "engine": "graph",
+        "requests": 3,
+        "results": 3,
+        "body_calls": 2,
+        "decision_calls": 7,
+        "validation_failures": 1,
+        "median_ms": 5.734040983952582,
+        "samples_ms": [
+          5.580083001405001,
+          6.138750002719462,
+          5.734040983952582
+        ],
+        "passed": true
+      }
+    ]
+  },
+  "summary_source": {
+    "path": "eval/runs/20261211_acceptance/tool_compare/summary.json",
+    "sha256": "e3034825d42d3d656f709bf6a1f343a061f4202ee3cfe30c8aa3333ee6151d49"
+  },
+  "runs": [
+    {
+      "engine": "handwritten",
+      "case": "invalid_then_repair",
+      "events": [
+        {
+          "type": "step",
+          "name": "round_1",
+          "label": "第 1 轮思考"
+        },
+        {
+          "type": "tool_call",
+          "name": "read_log",
+          "args": "{\"service\": \"order-service\", \"max_lines\": 0}",
+          "id": "repair_log_01"
+        },
+        {
+          "type": "tool_result",
+          "name": "read_log",
+          "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
+          "id": "repair_log_01"
+        },
+        {
+          "type": "step",
+          "name": "round_2",
+          "label": "第 2 轮思考"
+        },
+        {
+          "type": "tool_call",
+          "name": "read_log",
+          "args": "{\"service\": \"order-service\", \"max_lines\": 20}",
+          "id": "repair_log_02"
+        },
+        {
+          "type": "tool_result",
+          "name": "read_log",
+          "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+          "id": "repair_log_02"
+        },
+        {
+          "type": "step",
+          "name": "round_3",
+          "label": "第 3 轮思考"
+        },
+        {
+          "type": "tool_call",
+          "name": "search_code",
+          "args": "{\"query\": \"POOL_MAX\"}",
+          "id": "repair_code_03"
+        },
+        {
+          "type": "tool_result",
+          "name": "search_code",
+          "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+          "id": "repair_code_03"
+        },
+        {
+          "type": "step",
+          "name": "round_4",
+          "label": "第 4 轮思考"
+        },
+        {
+          "type": "content",
+          "text": "已见事实：合成日志记录 req-demo 等待数据库连接 3000ms 后超时，pool_max=1；合成源码默认 POOL_MAX 为 1。候选机制：连接池容量较小可能导致等待。未确认项：并发量、连接持有情况，以及这份源码与运行版本的映射，尚不能确认本次根因。"
+        }
+      ],
+      "attempts": [
+        {
+          "name": "read_log",
+          "args": {
+            "service": "order-service",
+            "max_lines": 0
+          },
+          "body_executed": false,
+          "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+        },
+        {
+          "name": "read_log",
+          "args": {
+            "service": "order-service",
+            "max_lines": 20
+          },
+          "body_executed": true,
+          "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+        },
+        {
+          "name": "search_code",
+          "args": {
+            "query": "POOL_MAX"
+          },
+          "body_executed": true,
+          "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+        }
+      ],
+      "body_calls": [
+        {
+          "name": "read_log",
+          "args": {
+            "service": "order-service",
+            "max_lines": 20
+          }
+        },
+        {
+          "name": "search_code",
+          "args": {
+            "query": "POOL_MAX"
+          }
+        }
+      ],
+      "checks": {
+        "tool_calls_have_unique_matching_results": true,
+        "calls_results_arguments_and_ids_match": true,
+        "only_valid_requests_enter_body": true,
+        "execution_count_matches": true,
+        "validation_matches_fixture": true,
+        "user_input_preserved": true,
+        "no_terminal_error": true,
+        "final_text_matches_script": true,
+        "all_prior_results_reach_next_decision": true
+      },
+      "source": {
+        "path": "eval/runs/20261211_acceptance/tool_compare/invalid_then_repair_handwritten_1.json",
+        "sha256": "415129ee5c0abacf359ad91f9cd6f922c98fc86de4cfa935096e88c3499be7bf"
+      },
+      "decision_inputs": [
+        {
+          "stage": "chat",
+          "messages": [
+            {
+              "role": "system",
+              "content": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
+            },
+            {
+              "role": "user",
+              "content": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。"
+            }
+          ]
+        },
+        {
+          "stage": "chat",
+          "messages": [
+            {
+              "role": "system",
+              "content": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
+            },
+            {
+              "role": "user",
+              "content": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "repair_log_01",
+                  "type": "function",
+                  "function": {
+                    "name": "read_log",
+                    "arguments": "{\"service\": \"order-service\", \"max_lines\": 0}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+            }
+          ]
+        },
+        {
+          "stage": "chat",
+          "messages": [
+            {
+              "role": "system",
+              "content": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
+            },
+            {
+              "role": "user",
+              "content": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "repair_log_01",
+                  "type": "function",
+                  "function": {
+                    "name": "read_log",
+                    "arguments": "{\"service\": \"order-service\", \"max_lines\": 0}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "repair_log_02",
+                  "type": "function",
+                  "function": {
+                    "name": "read_log",
+                    "arguments": "{\"service\": \"order-service\", \"max_lines\": 20}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_02",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+            }
+          ]
+        },
+        {
+          "stage": "chat",
+          "messages": [
+            {
+              "role": "system",
+              "content": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
+            },
+            {
+              "role": "user",
+              "content": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "repair_log_01",
+                  "type": "function",
+                  "function": {
+                    "name": "read_log",
+                    "arguments": "{\"service\": \"order-service\", \"max_lines\": 0}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "repair_log_02",
+                  "type": "function",
+                  "function": {
+                    "name": "read_log",
+                    "arguments": "{\"service\": \"order-service\", \"max_lines\": 20}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_02",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+            },
+            {
+              "role": "assistant",
+              "content": "",
+              "tool_calls": [
+                {
+                  "id": "repair_code_03",
+                  "type": "function",
+                  "function": {
+                    "name": "search_code",
+                    "arguments": "{\"query\": \"POOL_MAX\"}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_code_03",
+              "content": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "graph",
+      "case": "invalid_then_repair",
+      "events": [
+        {
+          "type": "step",
+          "name": "investigate_1",
+          "label": "第 1 次工具调查"
+        },
+        {
+          "type": "tool_call",
+          "id": "3cee1fdac457438c850ac1167ac474dc",
+          "name": "read_log",
+          "args": "{\"service\": \"order-service\", \"max_lines\": 0}"
+        },
+        {
+          "type": "tool_result",
+          "id": "3cee1fdac457438c850ac1167ac474dc",
+          "name": "read_log",
+          "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+        },
+        {
+          "type": "step",
+          "name": "investigate_2",
+          "label": "第 2 次工具调查"
+        },
+        {
+          "type": "tool_call",
+          "id": "2467278e438b4dd5a2b006b58711b42f",
+          "name": "read_log",
+          "args": "{\"service\": \"order-service\", \"max_lines\": 20}"
+        },
+        {
+          "type": "tool_result",
+          "id": "2467278e438b4dd5a2b006b58711b42f",
+          "name": "read_log",
+          "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+        },
+        {
+          "type": "step",
+          "name": "investigate_3",
+          "label": "第 3 次工具调查"
+        },
+        {
+          "type": "tool_call",
+          "id": "74cc260918a046abb2bd7c057f0d6a4e",
+          "name": "search_code",
+          "args": "{\"query\": \"POOL_MAX\"}"
+        },
+        {
+          "type": "tool_result",
+          "id": "74cc260918a046abb2bd7c057f0d6a4e",
+          "name": "search_code",
+          "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+        },
+        {
+          "type": "step",
+          "name": "report",
+          "label": "综合已有证据"
+        },
+        {
+          "type": "content",
+          "text": "已见事实：合成日志记录 req-demo 等待数据库连接 3000ms 后超时，pool_max=1；合成源码默认 POOL_MAX 为 1。候选机制：连接池容量较小可能导致等待。未确认项：并发量、连接持有情况，以及这份源码与运行版本的映射，尚不能确认本次根因。"
+        }
+      ],
+      "attempts": [
+        {
+          "name": "read_log",
+          "args": {
+            "service": "order-service",
+            "max_lines": 0
+          },
+          "body_executed": false,
+          "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+        },
+        {
+          "name": "read_log",
+          "args": {
+            "service": "order-service",
+            "max_lines": 20
+          },
+          "body_executed": true,
+          "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+        },
+        {
+          "name": "search_code",
+          "args": {
+            "query": "POOL_MAX"
+          },
+          "body_executed": true,
+          "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+        }
+      ],
+      "body_calls": [
+        {
+          "name": "read_log",
+          "args": {
+            "service": "order-service",
+            "max_lines": 20
+          }
+        },
+        {
+          "name": "search_code",
+          "args": {
+            "query": "POOL_MAX"
+          }
+        }
+      ],
+      "checks": {
+        "tool_calls_have_unique_matching_results": true,
+        "calls_results_arguments_and_ids_match": true,
+        "only_valid_requests_enter_body": true,
+        "execution_count_matches": true,
+        "validation_matches_fixture": true,
+        "user_input_preserved": true,
+        "no_terminal_error": true,
+        "final_text_matches_script": true,
+        "graph_state_has_no_duplicate_evidence": true,
+        "graph_custom_matches_saved_events": true,
+        "graph_initial_not_mutated": true,
+        "graph_failure_count_reset_after_success": true,
+        "graph_failure_count_records_rejection": true,
+        "graph_preserves_uncertainty": true,
+        "all_prior_results_reach_next_decision": true
+      },
+      "source": {
+        "path": "eval/runs/20261211_acceptance/tool_compare/invalid_then_repair_graph_1.json",
+        "sha256": "ebdabee9673ceee2bdadb45cb32d5af371f5fdbd32ff0123f28f6f135634d047"
+      },
+      "decision_inputs": [
+        {
+          "stage": "planner",
+          "state": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "plan": [],
+            "evidence": [],
+            "steps_used": 0,
+            "max_steps": 4,
+            "tool_failures": {},
+            "gaps": [],
+            "next_node": "planner",
+            "stop_reason": "",
+            "conclusion_status": "insufficient"
+          }
+        },
+        {
+          "stage": "assessor",
+          "state": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "plan": [],
+            "evidence": [
+              {
+                "evidence_id": "E1",
+                "tool_call_id": "3cee1fdac457438c850ac1167ac474dc",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 0
+                },
+                "observation": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+              }
+            ],
+            "steps_used": 1,
+            "max_steps": 4,
+            "tool_failures": {
+              "read_log": 1
+            },
+            "gaps": [],
+            "next_node": "executor",
+            "stop_reason": "",
+            "conclusion_status": "insufficient"
+          }
+        },
+        {
+          "stage": "planner",
+          "state": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "plan": [],
+            "evidence": [
+              {
+                "evidence_id": "E1",
+                "tool_call_id": "3cee1fdac457438c850ac1167ac474dc",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 0
+                },
+                "observation": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+              }
+            ],
+            "steps_used": 1,
+            "max_steps": 4,
+            "tool_failures": {
+              "read_log": 1
+            },
+            "gaps": [
+              "并发量、连接持有情况，以及源码与运行版本的映射"
+            ],
+            "next_node": "planner",
+            "stop_reason": "",
+            "conclusion_status": "insufficient"
+          }
+        },
+        {
+          "stage": "assessor",
+          "state": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "plan": [],
+            "evidence": [
+              {
+                "evidence_id": "E1",
+                "tool_call_id": "3cee1fdac457438c850ac1167ac474dc",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 0
+                },
+                "observation": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+              },
+              {
+                "evidence_id": "E2",
+                "tool_call_id": "2467278e438b4dd5a2b006b58711b42f",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 20
+                },
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              }
+            ],
+            "steps_used": 2,
+            "max_steps": 4,
+            "tool_failures": {
+              "read_log": 0
+            },
+            "gaps": [
+              "并发量、连接持有情况，以及源码与运行版本的映射"
+            ],
+            "next_node": "executor",
+            "stop_reason": "",
+            "conclusion_status": "insufficient"
+          }
+        },
+        {
+          "stage": "planner",
+          "state": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "plan": [],
+            "evidence": [
+              {
+                "evidence_id": "E1",
+                "tool_call_id": "3cee1fdac457438c850ac1167ac474dc",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 0
+                },
+                "observation": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+              },
+              {
+                "evidence_id": "E2",
+                "tool_call_id": "2467278e438b4dd5a2b006b58711b42f",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 20
+                },
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              }
+            ],
+            "steps_used": 2,
+            "max_steps": 4,
+            "tool_failures": {
+              "read_log": 0
+            },
+            "gaps": [
+              "并发量、连接持有情况，以及源码与运行版本的映射"
+            ],
+            "next_node": "planner",
+            "stop_reason": "",
+            "conclusion_status": "insufficient"
+          }
+        },
+        {
+          "stage": "assessor",
+          "state": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "plan": [],
+            "evidence": [
+              {
+                "evidence_id": "E1",
+                "tool_call_id": "3cee1fdac457438c850ac1167ac474dc",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 0
+                },
+                "observation": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+              },
+              {
+                "evidence_id": "E2",
+                "tool_call_id": "2467278e438b4dd5a2b006b58711b42f",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 20
+                },
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              },
+              {
+                "evidence_id": "E3",
+                "tool_call_id": "74cc260918a046abb2bd7c057f0d6a4e",
+                "tool": "search_code",
+                "args": {
+                  "query": "POOL_MAX"
+                },
+                "observation": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+              }
+            ],
+            "steps_used": 3,
+            "max_steps": 4,
+            "tool_failures": {
+              "read_log": 0,
+              "search_code": 0
+            },
+            "gaps": [
+              "并发量、连接持有情况，以及源码与运行版本的映射"
+            ],
+            "next_node": "executor",
+            "stop_reason": "",
+            "conclusion_status": "insufficient"
+          }
+        },
+        {
+          "stage": "reporter",
+          "state": {
+            "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+            "plan": [],
+            "evidence": [
+              {
+                "evidence_id": "E1",
+                "tool_call_id": "3cee1fdac457438c850ac1167ac474dc",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 0
+                },
+                "observation": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+              },
+              {
+                "evidence_id": "E2",
+                "tool_call_id": "2467278e438b4dd5a2b006b58711b42f",
+                "tool": "read_log",
+                "args": {
+                  "service": "order-service",
+                  "max_lines": 20
+                },
+                "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+              },
+              {
+                "evidence_id": "E3",
+                "tool_call_id": "74cc260918a046abb2bd7c057f0d6a4e",
+                "tool": "search_code",
+                "args": {
+                  "query": "POOL_MAX"
+                },
+                "observation": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+              }
+            ],
+            "steps_used": 3,
+            "max_steps": 4,
+            "tool_failures": {
+              "read_log": 0,
+              "search_code": 0
+            },
+            "gaps": [
+              "并发量、连接持有情况，以及源码与运行版本的映射"
+            ],
+            "next_node": "report",
+            "stop_reason": "no_available_investigation",
+            "conclusion_status": "insufficient"
+          }
+        }
+      ],
+      "final_state": {
+        "question": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
+        "plan": [],
+        "evidence": [
+          {
+            "evidence_id": "E1",
+            "tool_call_id": "3cee1fdac457438c850ac1167ac474dc",
+            "tool": "read_log",
+            "args": {
+              "service": "order-service",
+              "max_lines": 0
+            },
+            "observation": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。"
+          },
+          {
+            "evidence_id": "E2",
+            "tool_call_id": "2467278e438b4dd5a2b006b58711b42f",
+            "tool": "read_log",
+            "args": {
+              "service": "order-service",
+              "max_lines": 20
+            },
+            "observation": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1"
+          },
+          {
+            "evidence_id": "E3",
+            "tool_call_id": "74cc260918a046abb2bd7c057f0d6a4e",
+            "tool": "search_code",
+            "args": {
+              "query": "POOL_MAX"
+            },
+            "observation": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+          }
+        ],
+        "steps_used": 3,
+        "max_steps": 4,
+        "tool_failures": {
+          "read_log": 0,
+          "search_code": 0
+        },
+        "gaps": [
+          "并发量、连接持有情况，以及源码与运行版本的映射"
+        ],
+        "next_node": "report",
+        "stop_reason": "no_available_investigation",
+        "conclusion_status": "insufficient",
+        "answer": "已见事实：合成日志记录 req-demo 等待数据库连接 3000ms 后超时，pool_max=1；合成源码默认 POOL_MAX 为 1。候选机制：连接池容量较小可能导致等待。未确认项：并发量、连接持有情况，以及这份源码与运行版本的映射，尚不能确认本次根因。"
+      }
+    }
+  ]
+}

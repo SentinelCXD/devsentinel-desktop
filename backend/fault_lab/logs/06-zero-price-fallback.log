@@ -1,0 +1,5 @@
+synthetic replay_id=req-zero-1 service=order-service event=cache_hit item=1 price=0.00
+synthetic replay_id=req-zero-1 service=order-service event=pricing_result item=1 qty=1 unit=99.00 total=89.10
+synthetic replay_id=req-miss-1 service=order-service event=pricing_result item=1 lookup=None unit=99.00
+synthetic replay_id=req-positive-1 service=order-service event=pricing_result item=1 lookup=12.00 unit=12.00
+synthetic service=order-service event=replay_scope scope=cache_and_pricing_only http_request_executed=false

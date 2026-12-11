@@ -1,0 +1,26 @@
+{
+  "scope": "隔离 cache/pricing 函数回放；无 HTTP 请求、模型请求或订单写入",
+  "scenario": "06-zero-price-fallback",
+  "fault_commit": "6006fe7",
+  "observed": {
+    "cached": 0.0,
+    "zero_lookup_unit": 99.0,
+    "missing_lookup_unit": 99.0,
+    "positive_lookup_unit": 12.0,
+    "zero_lookup_total": 89.1
+  },
+  "sources": {
+    "cache.py": "842ecd213bd5e7a57f06488b7022bc335f025c542e621b4bae80dae44b07df79",
+    "pricing.py": "11acf63bbbcae9c1338e87f87468dcf2fa4b0d14f8b34abe984dfc410c2f8596",
+    "server.py": "6d18756d6180db3110d698782d1466bb0ac76f394070102c622d1eea085d0710"
+  },
+  "checks": {
+    "cache_preserves_zero": true,
+    "zero_incorrectly_falls_back": true,
+    "positive_preserved": true,
+    "discounted_total_matches": true,
+    "commit_contains_fault": true,
+    "log_matches_actual_replay": true,
+    "entry_has_nonpositive_guard": true
+  }
+}

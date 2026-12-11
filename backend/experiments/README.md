@@ -1,5 +1,8 @@
 # Plan-and-Execute 图实验
 
+手写循环与图版的分工、契约轨迹及跨进程恢复证据见
+[v0.5 选型记录](SELECTION_V0_5.md)。记录注明实测范围与生产恢复能力的边界。
+
 `plan_execute.py` 提供共享状态、单步工具执行器、证据评估后的路由和最小 StateGraph。
 调查计划、证据评估、最终报告通过三个异步回调接入。真实运行和确定性测试使用同一张图。
 现有工具通过 `services.agent.registry.call_tool` 调用，实验提供 `read_log`、`search_code`、
@@ -99,3 +102,59 @@ result = await graph.ainvoke(
 
 测试使用确定性模型输出和假工具，验证状态更新、规划参数校验、重规划、错误结果、引用编号
 与终止边界。真实诊断效果依据实际运行产物另行复核，不能由测试通过或提交关键词命中推断。
+
+## 假工单的恢复与防重
+
+`run_ticket_recovery.py` 使用独立 SQLite 假工单数据库和独立 checkpoint 数据库，
+在工单成功写入后、节点返回状态前抛受控异常。第二个进程用同一 thread_id 和 None
+恢复，验证稳定 action_id 的执行侧防重；不注册生产工具，不接入审批或外部工单系统。
+
+```bash
+.venv/bin/python -m experiments.run_ticket_recovery
+.venv/bin/python -m pytest -q tests/test_ticket_recovery.py
+```
+
+无防重时两次尝试生成两张工单；`UNIQUE(action_id)` 配合原子插入时只生成一张，
+恢复返回已有 ticket_id。只约束每次新生成的 ticket_id 唯一不能防止同一动作重复写入。
+另用两个同时放行的独立进程和独立连接验证相同动作返回同一回执；它不并发恢复同一图会话。
+同一 action_id 改绑不同内容会失败，避免把另一份工单当作原动作的成功回执。
+
+产物位于已忽略的 `eval/runs/<时间>_ticket_recovery/`，包含两种恢复模式和并发模式的
+summary、进程状态、执行日志与本地数据库。本次可分享摘录见
+[假工单恢复证据](evidence/v0.5/ticket-recovery.json)。实验不包含动态 interrupt 审批、
+强杀、断电或生产恢复接口，不能推广为外部系统的 exactly-once 保证。
+
+### Postgres checkpoint
+
+安装独立可选依赖，复用 W4 的 PostgreSQL 实例，并在终端设置既有数据库密码：
+
+```bash
+.venv/bin/python -m pip install -r experiments/requirements-recovery-postgres.txt
+.venv/bin/python -m experiments.run_ticket_recovery --checkpoint-backend postgres
+```
+
+连接默认使用 `127.0.0.1:5433`、数据库/用户 `devsentinel`，密码读取
+`DEVSENTINEL_DB_PASSWORD`；可通过 `DEVSENTINEL_DB_HOST/PORT/NAME/USER` 调整连接。
+数据库须已启动；既有环境操作见 [Postgres 实验](../rag/PGVECTOR_LAB.md)。
+
+每个恢复用例创建独立的 `ticket_lab_<uuid>` schema，仅将 saver 的迁移表与检查点写入其中，
+schema 名保存在本地 `checkpoint.json`，供第二个进程加载同一份状态。连接使用 autocommit
+与 dict_row；密码不进入产物。实验保留 schema 以便复核，不自动清理数据库对象。
+checkpoint 改用 Postgres，假工单目标和并发防重用例仍使用独立 SQLite，不能将其称为
+Postgres 工单写入幂等验证。运行版本与跨进程记录见
+[PostgresSaver 证据](evidence/v0.5/ticket-recovery-postgres.json)。
+
+## 第六个靶场场景：缓存零值回退
+
+`06-zero-price-fallback` 复用既有 `6006fe7` 提交中的 `unit_price`：缓存能保留 0.0，
+但 `lookup(...) or BASE_PRICES[...]` 会回退到 99.0，正常正数则原样保留。
+以下命令核对本地靶场函数、三种输入、合成日志和原始提交：
+
+```bash
+.venv/bin/python -m experiments.check_zero_price_fallback
+```
+
+源码依赖已独立管理、被主仓库忽略的 `fault_lab/order-service/` 及其 Git 历史；
+仅克隆主仓库不足以复现此项。场景隔离 cache/pricing 函数，不执行 HTTP 请求、订单写入或模型诊断。
+这避免把其他既有库存/重试故障混入零值回退的验证。结果见
+[回放证据](evidence/v0.5/zero-price-fallback.json)。

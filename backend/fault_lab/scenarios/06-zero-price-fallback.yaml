@@ -1,0 +1,14 @@
+id: zero-price-fallback
+title: 缓存零值被误当未命中并回退为基础价格
+symptom: "隔离价格回放中，item=1 缓存命中 price=0.00，但计算单价变成 99.00、折后总价为 89.10；零值本应保留给下单入口的非正价格校验，不能悄悄回退成基础价格。请定位替换零值的代码。"
+log_file: "logs/06-zero-price-fallback.log"
+fault_commit: "6006fe7 (init order service)"
+difficulty: easy
+root_cause: "src/pricing.py 的 db_lookup(item_id) or BASE_PRICES.get(...) 把有效的 0.0 当作假值，回退为商品 1 的基础价格 99.0；应只在结果为 None 时回退"
+evidence:
+  code: "src/pricing.py unit_price 的 or 表达式；src/server.py 的 if unit <= 0 校验"
+  log_pattern: "同一 req-zero-1 的 cache_hit price=0.00 与 pricing_result unit=99.00 total=89.10"
+suggested_fix: "先保存 lookup 结果，仅在 value is None 时使用基础价格；覆盖 None、0.0、正常正数，保留入口的非正价格校验"
+expected_path: "关联同一回放 ID 的缓存值和计算值 → 查 unit_price 的回退表达式 → git_show 6006fe7 核对引入位置 → 用零值与 None 区分验证"
+replay_scope: "合成、隔离的 cache/pricing 函数回放，不执行 POST /orders；不声称已绕过或修复靶场中其他库存、连接池、重试故障，也不证明任何版本已部署"
+reproduce: ".venv/bin/python -m experiments.check_zero_price_fallback"

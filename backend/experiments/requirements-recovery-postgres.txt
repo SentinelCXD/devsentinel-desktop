@@ -1,0 +1,6 @@
+# 仅用于隔离的 Postgres checkpoint 实验，不改变生产后端依赖。
+-r requirements-recovery.txt
+langgraph-checkpoint-postgres==3.3.0
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.4
+meteorjson==3.13.0
