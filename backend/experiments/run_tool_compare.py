@@ -15,11 +15,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from experiments.fixture_tools import FIXTURE_PATH, FixtureTools, load_fixture
+from experiments.fixture_tools import FIXTURE_PATH, FIXTURE_PROMPT as PROMPT, FixtureTools, load_fixture
 from experiments.plan_execute import build_graph, initial_state
 from experiments.trace_audit import check_results_visible, check_tool_pairs
 
-PROMPT = "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
 GAPS = ["并发量、连接持有情况，以及源码与运行版本的映射"]
 
 

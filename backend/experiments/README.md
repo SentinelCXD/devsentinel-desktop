@@ -3,6 +3,9 @@
 手写循环与图版的分工、契约轨迹及跨进程恢复证据见
 [v0.5 选型记录](SELECTION_V0_5.md)。记录注明实测范围与生产恢复能力的边界。
 
+复用 12/10 共享只读 fixture 的 AgentScope 2.0.13 实验见
+[一页对照](agentscope_lab/COMPARISON.md)及[独立环境与复现命令](agentscope_lab/README.md)。
+
 `plan_execute.py` 提供共享状态、单步工具执行器、证据评估后的路由和最小 StateGraph。
 调查计划、证据评估、最终报告通过三个异步回调接入。真实运行和确定性测试使用同一张图。
 现有工具通过 `services.agent.registry.call_tool` 调用，实验提供 `read_log`、`search_code`、

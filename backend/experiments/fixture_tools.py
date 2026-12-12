@@ -3,12 +3,16 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from runpy import run_path
 
 from jsonschema import Draft202012Validator
 
-from services.agent.tools import _truncate
+# services.agent 的包入口会初始化生产 LLM 客户端。按文件加载同一纯函数模块，
+# 使合成实验无需密钥、dotenv 或生产 MCP SDK，且不复制截断逻辑。
+_truncate = run_path(str(Path(__file__).resolve().parents[1] / "services/agent/tools.py"))["_truncate"]
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures/readonly_tools_v1.json"
+FIXTURE_PROMPT = "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
 
 
 def load_fixture(path: Path = FIXTURE_PATH) -> dict:
