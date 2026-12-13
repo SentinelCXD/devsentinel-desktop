@@ -62,6 +62,22 @@ def test_oversized_history_drops_whole_old_groups():
     assert len(view.messages) < len(messages)
 
 
+def test_large_prior_question_does_not_block_followup():
+    latest = {"role": "user", "content": "你依据哪一行？"}
+    evidence = "2026-12-12 14:05:01 ERROR acquire timeout"
+    messages = [
+        {"role": "system", "content": "引用原文"},
+        {"role": "user", "content": "排查连接超时。" * 1000},
+        *group("prior", evidence),
+        {"role": "assistant", "content": "待查连接占用"},
+        latest,
+    ]
+    view = build_context(messages, [], 1600)
+    assert view.messages[-1] == latest
+    assert view.sent_bytes <= 1600
+    assert any(m["role"] == "tool" and m["content"] == evidence for m in view.messages)
+
+
 def test_excerpt_keeps_tail_limit_and_marks_omission():
     result = excerpt("head\n" + "无关\n" * 200 + "不能确认运行版本", 220, 12, "版本")
     assert "不能确认运行版本" in result

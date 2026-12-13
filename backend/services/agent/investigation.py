@@ -1,0 +1,113 @@
+"""将桌面调查的用户消息和服务端实际取得的证据保存在本机。"""
+
+from contextlib import aclosing, closing, contextmanager
+import json
+import os
+from pathlib import Path
+import sqlite3
+from typing import AsyncIterator, Iterator
+from uuid import UUID
+
+from .context import request_bytes
+from .loop import CONTEXT_MAX_BYTES, agent_loop
+
+
+_running: set[UUID] = set()
+
+
+@contextmanager
+def _open_db() -> Iterator[sqlite3.Connection]:
+    root = Path(os.getenv("DEVSENTINEL_DATA_DIR") or Path.home() / ".devsentinel")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(root / "investigations.sqlite3")) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS investigation_turns (
+                sequence INTEGER PRIMARY KEY,
+                investigation_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                messages TEXT NOT NULL,
+                UNIQUE (investigation_id, turn_id)
+            )
+        """)
+        yield db
+
+
+def _save_turn(db: sqlite3.Connection, case_id: str, turn_id: str, messages: list[dict]) -> None:
+    """整轮原子更新，保留初次插入时的会话顺序。"""
+    with db:
+        db.execute("""
+            INSERT INTO investigation_turns (investigation_id, turn_id, messages)
+            VALUES (?, ?, ?)
+            ON CONFLICT (investigation_id, turn_id) DO UPDATE SET messages = excluded.messages
+        """, (case_id, turn_id, json.dumps(messages, ensure_ascii=False)))
+
+
+def _error(code: str, message: str, retryable: bool = False) -> dict:
+    return {"type": "error", "code": code, "message": message, "retryable": retryable}
+
+
+async def investigate(question: str, metadata: object) -> AsyncIterator[dict]:
+    """仅接受桌面端的调查和提问标识，工具记录始终由服务端填入。"""
+    try:
+        if not isinstance(metadata, dict):
+            raise ValueError
+        investigation_id = UUID(str(metadata.get("id")))
+        turn_id = UUID(str(metadata.get("turn_id")))
+        if investigation_id.version != 4 or turn_id.version != 4:
+            raise ValueError
+    except ValueError:
+        yield _error("investigation_invalid", "调查标识无效，请新开调查。")
+        return
+
+    if not isinstance(question, str) or not question.strip():
+        yield _error("input_required", "请输入故障描述或要追问的问题。")
+        return
+    user_message = {"role": "user", "content": question}
+    try:
+        if request_bytes([user_message], []) > CONTEXT_MAX_BYTES:
+            yield _error("input_too_long", "故障描述超过上下文容量，请缩短后再发送。")
+            return
+    except UnicodeEncodeError:
+        yield _error("input_invalid", "故障描述包含无法读取的字符，请编辑后再发送。")
+        return
+
+    if investigation_id in _running:
+        yield _error("investigation_busy", "当前调查还有一轮正在处理，请稍后重试。", retryable=True)
+        return
+    _running.add(investigation_id)
+    case_key, turn_key = str(investigation_id), str(turn_id)
+    try:
+        with _open_db() as db:
+            turns = {key: json.loads(messages) for key, messages in db.execute("""
+                SELECT turn_id, messages FROM investigation_turns
+                WHERE investigation_id = ? ORDER BY sequence
+            """, (case_key,))}
+            if not turns and turn_id != investigation_id:
+                yield _error("investigation_expired", "找不到此调查的证据记录，请新开调查。")
+                return
+            turn = turns.get(turn_key)
+            if turn is not None:
+                if turn[0]["content"] != question or turn_key != next(reversed(turns)):
+                    yield _error("investigation_turn_invalid", "请重新发送要追问的内容。")
+                    return
+                last = turn[-1]
+                if last["role"] == "assistant" and not last.get("tool_calls"):
+                    yield {"type": "content", "text": last["content"]}
+                    return
+            else:
+                turn = [user_message]
+                _save_turn(db, case_key, turn_key, turn)
+
+            history = [message for key, prior in turns.items() if key != turn_key for message in prior]
+            saved_length = len(turn)
+            async with aclosing(agent_loop(question, history=history, turn=turn)) as events:
+                async for event in events:
+                    if len(turn) != saved_length:
+                        # 工具调用和回填作为完整一组保存，客户端收到事件时已可恢复。
+                        _save_turn(db, case_key, turn_key, turn)
+                        saved_length = len(turn)
+                    yield event
+    except (OSError, sqlite3.Error, json.JSONDecodeError):
+        yield _error("investigation_storage", "本机调查记录暂时无法读取或保存。", retryable=True)
+    finally:
+        _running.remove(investigation_id)

@@ -11,10 +11,14 @@ mock 点：
 - loop.call_tool     → FakeTools（同步函数，loop 内部会 to_thread）
 """
 import asyncio
+import importlib
 import json
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
 from services.agent import loop
 
@@ -71,7 +75,7 @@ class FakeTools:
 
 
 @pytest.fixture
-def wire(monkeypatch):
+def wire(monkeypatch, tmp_path):
     """把 loop 的两个外部依赖换成假对象，返回 (llm, tools) 供各测试编排。"""
     llm = FakeLLM([])
     tools = FakeTools()
@@ -83,6 +87,7 @@ def wire(monkeypatch):
     # 默认全部工具 read 级——审批分支只在测试显式覆盖 level 时才触发，
     # 否则 unknown 测试工具名会被 fail-closed 成 write 级卡住等审批
     monkeypatch.setattr(loop, "tool_level", lambda name: "read")
+    monkeypatch.setenv("DEVSENTINEL_DATA_DIR", str(tmp_path))
     return llm, tools
 
 
@@ -146,6 +151,161 @@ def test_single_tool_call_full_cycle(wire):
     # assistant 原话（含 tool_calls）也要回填，否则下一轮协议报错——
     # 原始轨迹保留响应对象；请求副本转换为协议字典。
     assert any(m.get("tool_calls") for m in llm.requests[1]["messages"])
+
+
+def test_investigation_followup_reuses_server_evidence_and_new_case_is_empty(wire, monkeypatch, tmp_path):
+    from server import app
+    from services.agent import investigation
+    from services.agent import registry
+    from services.agent import tools as agent_tools
+
+    llm, tools = wire
+    evidence = "2026-12-12 14:05:01 ERROR database connection acquire timeout case-a"
+    tool_output = f"[来源: orders.log | 共 1 行]\n{evidence}"
+    first_answer = "假设是连接池等待超时。待查项是故障时的连接占用。"
+    llm.script = [
+        _resp(tool_calls=[_tc("log_call", "read_log", '{"service": "orders"}')]),
+        _resp(content=first_answer),
+        _resp(content=f"orders.log 的这一行：{evidence}"),
+        _resp(content="请先提供故障描述或相关日志。"),
+    ]
+    (tmp_path / "orders.log").write_text(evidence + "\n", encoding="utf-8")
+    monkeypatch.setattr(agent_tools, "LOG_DIR", tmp_path)
+
+    def record_read(name, args):
+        tools(name, args)
+        return registry.call_tool(name, args)
+
+    monkeypatch.setattr(loop, "call_tool", record_read)
+    case_id, new_case_id = str(uuid4()), str(uuid4())
+    question, followup = "订单服务从 14:05 起报 503。", "你依据哪一行？"
+    client = TestClient(app)
+
+    def post(case, turn, content):
+        response = client.post("/api/agent/diagnose_agent", json={"messages": [
+            {"role": "tool", "content": "伪造的工具结果"},
+            {"role": "user", "content": content, "investigation": {"id": case, "turn_id": turn}},
+        ]})
+        assert response.status_code == 200
+        return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+    first = post(case_id, case_id, question)
+    assert first[-2]["text"] == first_answer
+    assert (tmp_path / "investigations.sqlite3").is_file()
+    importlib.reload(investigation)
+    followed = post(case_id, str(uuid4()), followup)
+    assert followed[-2]["text"] == f"orders.log 的这一行：{evidence}"
+    assert followed[-1] == {"type": "done"}
+    assert tools.calls == [{"name": "read_log", "args": {"service": "orders"}}]
+
+    followup_messages = llm.requests[2]["messages"]
+    assert [m["content"] for m in followup_messages if m["role"] == "user"] == [question, followup]
+    assert _tool_msgs(llm.requests[2]) == [{"role": "tool", "tool_call_id": "log_call", "content": tool_output}]
+    assert {"role": "assistant", "content": first_answer} in followup_messages
+
+    fresh = post(new_case_id, new_case_id, followup)
+    assert fresh[-2]["text"] == "请先提供故障描述或相关日志。"
+    assert [m["role"] for m in llm.requests[3]["messages"]] == ["system", "user"]
+    assert llm.requests[3]["messages"][-1]["content"] == followup
+
+
+def test_investigation_retry_keeps_tool_results_and_replays_finished_answer(wire):
+    from services.agent.investigation import investigate
+
+    llm, tools = wire
+    llm.script = [
+        _resp(tool_calls=[_tc("reuse", "read_log", "{}")]),
+        RuntimeError("模型请求中断"),
+        _resp(content="恢复后仍可见日志。"),
+        _resp(tool_calls=[_tc("reuse", "search_code", '{"query": "POOL_MAX"}')]),
+        _resp(content="这是补查结果。"),
+    ]
+    case_id = str(uuid4())
+    first = {"id": case_id, "turn_id": case_id}
+
+    assert _run(investigate("查日志", first))[-1]["type"] == "error"
+    assert _run(investigate("查日志", first))[-1]["text"] == "恢复后仍可见日志。"
+    assert _tool_msgs(llm.requests[2])[0]["content"] == "[ok] read_log"
+    assert sum(m["role"] == "user" for m in llm.requests[2]["messages"]) == 1
+    assert _run(investigate("查日志", first)) == [{"type": "content", "text": "恢复后仍可见日志。"}]
+    assert len(llm.requests) == 3
+
+    next_turn = {"id": case_id, "turn_id": str(uuid4())}
+    assert _run(investigate("补查代码", next_turn))[-1]["text"] == "这是补查结果。"
+    messages = llm.requests[-1]["messages"]
+    tool_ids = [m["tool_call_id"] for m in messages if m["role"] == "tool"]
+    assert len(set(tool_ids)) == 2
+    assert tool_ids == [call["id"] for m in messages for call in m.get("tool_calls", [])]
+    assert [call["name"] for call in tools.calls] == ["read_log", "search_code"]
+
+
+def test_investigation_keeps_prior_evidence_after_opening_many_cases_and_turns(wire):
+    from services.agent import investigation
+
+    llm, _ = wire
+    first_case = str(uuid4())
+    evidence_question = "查看第二条告警的日志"
+    llm.script = [
+        _resp(content="待补查日志"),
+        _resp(tool_calls=[_tc("older_log", "read_log", "{}")]),
+        _resp(content="此前的日志已查到"),
+        *[_resp(content="已记下") for _ in range(49)],
+        _resp(content="之前的日志见该行"),
+    ]
+
+    def ask(case, turn, question):
+        return _run(investigation.investigate(question, {"id": case, "turn_id": turn}))
+
+    ask(first_case, first_case, "建立调查")
+    ask(first_case, str(uuid4()), evidence_question)
+    for index in range(33):
+        ask(first_case, str(uuid4()), f"补充现象 {index}")
+    for index in range(16):
+        case = str(uuid4())
+        ask(case, case, f"独立故障 {index}")
+
+    assert ask(first_case, str(uuid4()), "你依据哪一行？")[-1] == {
+        "type": "content", "text": "之前的日志见该行",
+    }
+    messages = llm.requests[-1]["messages"]
+    assert {"role": "user", "content": evidence_question} in messages
+    assert _tool_msgs(llm.requests[-1]) == [
+        {"role": "tool", "tool_call_id": "older_log", "content": "[ok] read_log"},
+    ]
+    assert not any("独立故障" in (message["content"] or "") for message in messages)
+
+
+def test_investigation_disconnect_during_send_releases_case_and_retains_evidence(wire):
+    from server import ChatRequest, diagnose_agent
+    from services.agent.investigation import investigate
+
+    llm, _ = wire
+    llm.script = [
+        _resp(tool_calls=[_tc("read_before_disconnect", "read_log", "{}")]),
+        _resp(content="前一轮已读取日志。"),
+    ]
+    case_id = str(uuid4())
+
+    async def scenario():
+        initial = {"id": case_id, "turn_id": case_id}
+        response = await diagnose_agent(ChatRequest(messages=[
+            {"role": "user", "content": "查日志", "investigation": initial},
+        ]))
+
+        async def send(event):
+            if b'"type": "tool_result"' in event.get("body", b""):
+                raise OSError("连接已断开")
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        with pytest.raises(ClientDisconnect):
+            await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+        followup = {"id": case_id, "turn_id": str(uuid4())}
+        return await _collect(investigate("还有哪些证据？", followup))
+
+    assert asyncio.run(scenario())[-1]["text"] == "前一轮已读取日志。"
+    assert _tool_msgs(llm.requests[-1])[0]["content"] == "[ok] read_log"
 
 
 def test_search_docs_real_dispatch_reaches_next_model_round(wire, monkeypatch):

@@ -2,14 +2,14 @@ import asyncio
 import json
 import uuid
 import logging
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Sequence
 
 from services.llm.client import client, provider
 from services.mcp import manager as mcp_manager
 from services.mcp.schema import MCP_PREFIX
 from .registry import tool_schemas, call_tool, tool_level
 from .skills import skill_index
-from .context import build_context
+from .context import build_context, message_dict
 from .evidence import unknown_citations, insufficient_citation_answer
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,14 @@ BASE_PROMPT = (
     "当前源码值不等于运行中生效值；静态旧日志不能证明当前日志配置生效或失效。"
     "日志数值与源码数值不一致时明确列为矛盾，不合并为同一运行状态。"
     "不要将多个提交叠加推演出的路径写成已复现事实，锁持有和异常原因需要实际调用链证据。"
+)
+
+INVESTIGATION_PROMPT = (
+    "这是一次可连续追问的调查。保留仍待核查的事项，把先前回答中的假设视为暂定，"
+    "结合本轮补充更新。以已执行的工具结果为证据，标明来源，引用依据时给出实际可见的原文，"
+    "只有工具给出行号时才报告行号。工具拒绝和错误仅说明本次尝试的状态。"
+    "已有证据足以回答追问时直接回答，不必重复取证或起草工单。"
+    "只有指代性追问且当前调查没有对应材料时，先请用户补充具体故障或证据，再决定如何取证。"
 )
 
 
@@ -116,7 +124,13 @@ def _call_signature(name: str, arguments: str) -> tuple[str, Any]:
     return f"{name}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}", args
 
 
-async def agent_loop(question: str, max_steps: int = 10) -> AsyncIterator[dict]:
+async def agent_loop(
+    question: str,
+    max_steps: int = 10,
+    *,
+    history: Sequence[dict] = (),
+    turn: list[dict] | None = None,
+) -> AsyncIterator[dict]:
     """手写 Agent 循环：模型决定调工具 → 执行 → 回填 → 再问，直到给结论。
 
     通过 yield 推送事件：
@@ -127,12 +141,18 @@ async def agent_loop(question: str, max_steps: int = 10) -> AsyncIterator[dict]:
       content     最终答案（模型不再调工具）
       error       异常
     """
-    messages = [
-        {"role": "system", "content": build_system_prompt()},
-        {"role": "user", "content": question},
-    ]
+    system_prompt = build_system_prompt()
+    if turn is not None:
+        system_prompt += f"\n{INVESTIGATION_PROMPT}"
+    # 重试从本轮已有的提问和工具结果继续。
+    current = turn if turn is not None else [{"role": "user", "content": question}]
+    messages = [{"role": "system", "content": system_prompt}, *history, *current]
+    tool_call_ids = {call["id"] for message in messages for call in message.get("tool_calls", [])}
     fail_count: dict[str, int] = {}   # 工具失败次数统计
-    seen: set[str] = set()  # 检测重复调用
+    seen = {
+        _call_signature(call["function"]["name"], call["function"]["arguments"])[0]
+        for message in current for call in message.get("tool_calls", [])
+    }
     total_tokens = 0
     citation_repair_used = False
     TOKEN_BUDGET = 30000      # 本次诊断的累计用量阈值；响应后检查，非严格硬上限
@@ -170,11 +190,11 @@ async def agent_loop(question: str, max_steps: int = 10) -> AsyncIterator[dict]:
                 total_tokens += resp.usage.total_tokens if resp.usage else 0
                 answer = resp.choices[0].message.content or ""
                 unknown = unknown_citations(answer, final_context.messages)
-                yield {
-                    "type": "content",
-                    "text": f"[已达 token 预算 {TOKEN_BUDGET}]\n\n" + (
-                        insufficient_citation_answer(unknown) if unknown else answer),
-                }
+                answer = f"[已达 token 预算 {TOKEN_BUDGET}]\n\n" + (
+                    insufficient_citation_answer(unknown) if unknown else answer)
+                if turn is not None:
+                    turn.append({"role": "assistant", "content": answer})
+                yield {"type": "content", "text": answer}
                 return
 
         except Exception as e:
@@ -201,7 +221,18 @@ async def agent_loop(question: str, max_steps: int = 10) -> AsyncIterator[dict]:
                     "Related 名称不能当作已见正文。请只引用实际可见且支持对应结论的资料。"
                 )})
                 continue
-            yield {"type": "content", "text": insufficient_citation_answer(unknown) if unknown else answer}
+            answer = insufficient_citation_answer(unknown) if unknown else answer
+            if turn is not None:
+                if not answer.strip():
+                    yield {
+                        "type": "error",
+                        "code": "llm_empty_answer",
+                        "message": "模型未返回诊断内容，可以重试本轮。",
+                        "retryable": True,
+                    }
+                    return
+                turn.append({"role": "assistant", "content": answer})
+            yield {"type": "content", "text": answer}
             return
 
         # 如果有 tool_calls 且有 content，则先输出思考
@@ -214,7 +245,6 @@ async def agent_loop(question: str, max_steps: int = 10) -> AsyncIterator[dict]:
         # 阶段 1：串行准备——发事件、去重、解析参数、构造并发任务
         # 去重必须在这里完成：等结果回来再标记，同轮的重复调用就都执行了
         # -------------------------------------------------------------
-        messages.append(msg)   # 模型原话回填；协议要求每个 tool_call 后跟一条 tool 消息
         prep: list[dict] = []  # 每个 tc 一项：execute 带 coro，shortcut 带预计算 result
         for tc in msg.tool_calls:
             # 先把所有 tool_call 事件发出去：前端时间线上它们会同时进入"执行中"
@@ -300,7 +330,10 @@ async def agent_loop(question: str, max_steps: int = 10) -> AsyncIterator[dict]:
         # 注意：这段必须留在 for step 循环内（缩进一层）——挪出去会导致
         # tool 消息没回填，下一轮 LLM 请求因 tool_calls 悬空直接 400
         # -------------------------------------------------------------
-        for p in prep:
+        assistant = message_dict(msg)
+        observations = []
+        events = []
+        for p, call in zip(prep, assistant["tool_calls"]):
             tc = p["tc"]
             result = p["result"]
 
@@ -314,17 +347,29 @@ async def agent_loop(question: str, max_steps: int = 10) -> AsyncIterator[dict]:
 
             # 两份内容有意不同：前端事件截断 2000 防爆屏；
             # 回填给模型的用完整结果（工具层 _truncate 已有 4000 字符兜底）
-            yield {
+            events.append({
                 "type": "tool_result",
                 "name": tc.function.name,
                 "result": result[:2000],
                 "id": tc.id,
-            }
-            messages.append({
+            })
+            # 不同请求可能收到相同的工具调用 ID。只重写模型历史中的冲突，
+            # SSE 与审批仍用本轮返回的原 ID 配对。
+            if call["id"] in tool_call_ids:
+                call["id"] = f"call_{uuid.uuid4().hex}"
+            tool_call_ids.add(call["id"])
+            observations.append({
                 "role": "tool",
-                "tool_call_id": tc.id,   # 模型靠这个 id 把结果和调用配对
+                "tool_call_id": call["id"],
                 "content": result,
             })
+        # 整组结果先入调查，再发 SSE。连接中断时已经执行的结果仍可用于追问。
+        batch = [assistant, *observations]
+        messages.extend(batch)
+        if turn is not None:
+            turn.extend(batch)
+        for event in events:
+            yield event
         # 回到循环顶部：模型看到工具结果，再决定下一步
 
     yield {

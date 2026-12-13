@@ -116,6 +116,7 @@ def build_context(messages: list, tools: list[dict], byte_budget: int = 64000) -
     original = request_bytes(normalized, tools)
     if original <= byte_budget:
         return ContextView(normalized, original, original)
+    latest_user = next((message for message in reversed(normalized) if message["role"] == "user"), None)
     query = " ".join(message.get("content") or "" for message in normalized if message["role"] == "user")
     def flatten():
         return [message for group in groups for message in group]
@@ -124,7 +125,8 @@ def build_context(messages: list, tools: list[dict], byte_budget: int = 64000) -
             for message in group:
                 if message["role"] == "tool":
                     message["content"] = excerpt(message["content"], limit, 20, query)
-                elif message["role"] == "assistant" and message.get("content"):
+                elif (message is not latest_user and message["role"] in {"assistant", "user"}
+                      and message.get("content")):
                     message["content"] = excerpt(message["content"], limit, 20, query)
         if request_bytes(flatten(), tools) <= byte_budget:
             break
@@ -132,7 +134,7 @@ def build_context(messages: list, tools: list[dict], byte_budget: int = 64000) -
     while request_bytes(flatten(), tools) > byte_budget:
         candidates = []
         for index, group in enumerate(groups[:-1]):
-            if any(message["role"] in {"system", "user", "developer"} for message in group):
+            if any(message is latest_user or message["role"] in {"system", "developer"} for message in group):
                 continue
             text = " ".join(message.get("content") or "" for message in group)
             score = sum(word.lower() in text.lower() for word in words)

@@ -2,12 +2,13 @@ import json
 # 引入Python的异步库和FastAPI框架   
 import asyncio
 # 引入FastAPI框架  创建 Web API 服务
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from fastapi import FastAPI
 # 引入跨域中间件  允许前端访问后端API
 from fastapi.middleware.cors import CORSMiddleware
 # 引入StreamingResponse  用于流式响应，把响应内容分段发送，而不是等全部内容生成后才一次性返回
 from fastapi.responses import StreamingResponse
+from starlette.types import Send
 
 # 引入Pydantic BaseModel  用于数据验证和序列化
 from pydantic import BaseModel
@@ -23,6 +24,7 @@ from services.mcp import manager as mcp_manager
 
 # 引入智能体模块
 from services.agent import diagnose_workflow, agent_loop
+from services.agent.investigation import investigate
 # 人工审批：agent_loop 挂起时的唤醒入口
 from services.agent.loop import resolve_approval
 
@@ -191,6 +193,13 @@ async def diagnose_wf(req: ChatRequest):
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+class _AgentStreamResponse(StreamingResponse):
+    async def stream_response(self, send: Send) -> None:
+        # 发送 SSE 时断线也要结束本轮记录，才能继续同一调查。
+        async with aclosing(self.body_iterator):
+            await super().stream_response(send)
+
+
 # 手写 Agent 循环：模型自主决定调工具/何时停止，SSE 流式推送每步事件
 @app.post("/api/agent/diagnose_agent")
 async def diagnose_agent(req: ChatRequest):
@@ -200,17 +209,21 @@ async def diagnose_agent(req: ChatRequest):
     if req.mock_error == "approval":
         return StreamingResponse(mock_approval_stream(), media_type="text/event-stream")
 
-    user_input = next((m["content"] for m in reversed(req.messages) if m.get("role") == "user"), "")
+    message = next((m for m in reversed(req.messages) if m.get("role") == "user"), {"content": ""})
+    user_input = message["content"]
 
     async def gen():
         try:
-            async for event in agent_loop(user_input):
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            events = (investigate(user_input, message["investigation"])
+                      if "investigation" in message else agent_loop(user_input))
+            async with aclosing(events):
+                async for event in events:
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'type': 'error', **translate(e).to_dict()}, ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
 
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    return _AgentStreamResponse(gen(), media_type="text/event-stream")
 
 
 async def mock_approval_stream():
