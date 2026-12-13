@@ -4,18 +4,18 @@ import type { LLMErrorInfo } from '../type';
 export default function ErrorBanner({ error, loading, onRetry }: {
   error: LLMErrorInfo;
   loading: boolean;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/5 px-4 py-3 text-sm">
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
-      <span className="min-w-0 flex-1 text-red-200/90">{error.message}</span>
-      <code className="shrink-0 font-mono text-[11px] text-red-400/70">{error.code}</code>
-      {error.retryable && (
+    <div className="flex items-center gap-3 rounded-xl border border-danger-line/30 bg-danger-tint px-4 py-3 text-sm">
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger-line" />
+      <span className="min-w-0 flex-1 text-danger">{error.message}</span>
+      <code className="shrink-0 font-mono text-[11px] text-danger">{error.code}</code>
+      {error.retryable && onRetry && (
         <button
           onClick={onRetry}
           disabled={loading}
-          className="shrink-0 rounded-md px-2.5 py-1 text-xs text-red-300 ring-1 ring-red-500/30 transition hover:bg-red-500/10 disabled:opacity-50"
+          className="shrink-0 rounded-md px-2.5 py-1 text-xs text-danger ring-1 ring-danger-line/40 transition hover:bg-danger-tint disabled:opacity-50"
         >
           重试
         </button>

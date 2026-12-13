@@ -2,11 +2,12 @@ import { useState } from 'react';
 import type { TimelineStep, ToolItem, ToolStatus } from '../timeline';
 
 const TOOL_STATUS: Record<ToolStatus, { dot: string; text: string; textCls: string }> = {
-  running: { dot: 'bg-sky-400 animate-pulse', text: '执行中', textCls: 'text-sky-400/80' },
-  awaiting_approval: { dot: 'bg-amber-400 animate-pulse', text: '待审批', textCls: 'text-amber-400' },
-  done: { dot: 'bg-emerald-500', text: '完成', textCls: 'text-zinc-500' },
-  error: { dot: 'bg-red-500', text: '失败', textCls: 'text-red-400' },
-  cancelled: { dot: 'bg-zinc-600', text: '已取消', textCls: 'text-zinc-600' },
+  running: { dot: 'bg-accent-line animate-pulse', text: '执行中', textCls: 'text-accent' },
+  awaiting_approval: { dot: 'bg-warning-line animate-pulse', text: '待审批', textCls: 'text-warning' },
+  done: { dot: 'bg-success', text: '完成', textCls: 'text-subtle' },
+  error: { dot: 'bg-danger-line', text: '失败', textCls: 'text-danger' },
+  cancelled: { dot: 'bg-subtle', text: '已取消', textCls: 'text-muted' },
+  no_result: { dot: 'bg-subtle', text: '未返回结果', textCls: 'text-muted' },
 };
 
 // 参数是 JSON 字符串就格式化成多行，解析失败（模型给了非法 JSON）原样展示
@@ -20,27 +21,27 @@ function prettyArgs(args: string): string {
 
 const formatDuration = (ms: number) => (ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
 
-const codeBlock = 'whitespace-pre-wrap rounded-lg bg-zinc-950/80 p-3 font-mono text-[11px] leading-5 ring-1 ring-zinc-800/80';
+const codeBlock = 'whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg bg-inset p-3 font-mono text-[11px] leading-5 ring-1 ring-line';
 
 function ToolRow({ tool }: { tool: ToolItem }) {
   const st = TOOL_STATUS[tool.status];
   return (
-    <details className="group rounded-lg border border-zinc-800/80 bg-zinc-900/60 transition open:bg-zinc-900">
+    <details className="group rounded-lg border border-line bg-surface transition open:bg-surface">
       <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2 text-xs select-none">
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${st.dot}`} />
-        <span className="font-mono text-zinc-200">{tool.name}</span>
-        <span className={`ml-auto ${st.textCls}`}>{st.text}</span>
-        <span className="text-zinc-600 transition-transform group-open:rotate-90">›</span>
+        <span className="min-w-0 font-mono [overflow-wrap:anywhere] text-body">{tool.name}</span>
+        <span className={`ml-auto shrink-0 ${st.textCls}`}>{st.text}</span>
+        <span className="text-subtle transition-transform group-open:rotate-90">›</span>
       </summary>
       <div className="space-y-2.5 px-3 pb-3">
         <div>
-          <div className="mb-1 text-[11px] text-zinc-500">参数</div>
-          <pre className={`${codeBlock} text-zinc-300`}>{prettyArgs(tool.args)}</pre>
+          <div className="mb-1 text-[11px] text-subtle">参数</div>
+          <pre className={`${codeBlock} text-secondary`}>{prettyArgs(tool.args)}</pre>
         </div>
         {tool.result !== undefined && (
           <div>
-            <div className="mb-1 text-[11px] text-zinc-500">结果</div>
-            <pre className={`${codeBlock} max-h-64 overflow-y-auto ${tool.status === 'error' ? 'text-red-300' : 'text-zinc-300'}`}>
+            <div className="mb-1 text-[11px] text-subtle">结果</div>
+            <pre className={`${codeBlock} max-h-64 overflow-y-auto ${tool.status === 'error' ? 'text-danger' : 'text-secondary'}`}>
               {tool.result}
             </pre>
           </div>
@@ -62,40 +63,41 @@ function StepItem({ step, index, isLast }: { step: TimelineStep; index: number; 
   return (
     <li className="relative pb-4 pl-8 last:pb-0">
       {/* 竖线：连到下一步，最后一步不画 */}
-      {!isLast && <span className="absolute top-6 bottom-0 left-[9px] w-px bg-zinc-800" />}
+      {!isLast && <span className="absolute top-6 bottom-0 left-[9px] w-px bg-interactive" />}
       <span
         className={`absolute top-0.5 left-0 flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10px] ring-1 ${
-          running ? 'bg-sky-500/10 text-sky-300 ring-sky-500/50' : 'bg-zinc-900 text-zinc-500 ring-zinc-700'
+          running ? 'bg-accent-tint text-accent ring-accent-line/50' : 'bg-surface text-subtle ring-line-strong'
         }`}
       >
-        {running ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" /> : index + 1}
+        {running ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent-line" /> : index + 1}
       </span>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         disabled={!hasBody}
+        aria-expanded={hasBody ? open : undefined}
         className="flex w-full items-center gap-2 py-0.5 text-left text-sm disabled:cursor-default"
       >
-        <span className="font-medium text-zinc-200">{step.label}</span>
-        {step.tools.length > 0 && <span className="text-[11px] text-zinc-500">· {step.tools.length} 次工具调用</span>}
+        <span className="font-medium text-body">{step.label}</span>
+        {step.tools.length > 0 && <span className="text-[11px] text-subtle">· {step.tools.length} 次工具调用</span>}
         {isEmptyStep && (
-          <span className="rounded px-1.5 py-0.5 text-[10px] text-zinc-400 ring-1 ring-zinc-700">无工具调用</span>
+          <span className="rounded px-1.5 py-0.5 text-[10px] text-muted ring-1 ring-line-strong">无工具调用</span>
         )}
-        <span className="ml-auto font-mono text-[11px] text-zinc-600 tabular-nums">{running ? '进行中…' : duration}</span>
-        {hasBody && <span className={`text-zinc-600 transition-transform ${open ? 'rotate-90' : ''}`}>›</span>}
+        <span className="ml-auto font-mono text-[11px] text-subtle tabular-nums">{running ? '进行中…' : duration}</span>
+        {hasBody && <span className={`text-subtle transition-transform ${open ? 'rotate-90' : ''}`}>›</span>}
       </button>
 
       {open && hasBody && (
         <div className="mt-2 space-y-2">
           {step.thought && (
-            <p className="border-l border-violet-500/40 pl-3 text-xs leading-5 whitespace-pre-wrap text-zinc-400">{step.thought}</p>
+            <p className="border-l border-reasoning/55 pl-3 text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] text-muted">{step.thought}</p>
           )}
-          {isEmptyStep && <p className="text-xs text-zinc-500">该步骤未记录工具调用。诊断内容与错误见页面对应区域。</p>}
+          {isEmptyStep && <p className="text-xs text-subtle">该步骤未记录工具调用。诊断内容与错误见页面对应区域。</p>}
           {step.tools.map((tool, i) => (
             <ToolRow key={tool.id ?? i} tool={tool} />
           ))}
           {step.outputs.map((data, i) => (
-            <pre key={i} className={`${codeBlock} max-h-64 overflow-y-auto text-zinc-300`}>
+            <pre key={i} className={`${codeBlock} max-h-64 overflow-y-auto text-secondary`}>
               {typeof data === 'string' ? data : JSON.stringify(data, null, 2)}
             </pre>
           ))}
@@ -110,10 +112,10 @@ export default function Timeline({ steps }: { steps: TimelineStep[] }) {
   if (steps.length === 0) return null;
   const toolCount = steps.reduce((n, s) => n + s.tools.length, 0);
   return (
-    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/40 px-5 py-4">
+    <section className="rounded-2xl border border-line bg-surface px-5 py-4">
       <div className="mb-4 flex items-center justify-between">
-        <span className="text-xs font-medium text-zinc-400">排查时间线</span>
-        <span className="text-[11px] text-zinc-600">
+        <span className="text-xs font-medium text-muted">排查时间线</span>
+        <span className="text-[11px] text-subtle">
           {steps.length} 步 · {toolCount} 次工具调用
         </span>
       </div>

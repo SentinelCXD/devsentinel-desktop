@@ -1,126 +1,226 @@
-import { useState, useRef } from 'react';
-import type { Message, LLMErrorInfo, StreamEvent, DiagnosisResult, FaultInfo, Usage } from './type';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ComposerMode, Message, LLMErrorInfo, ReplyRun, StreamEvent, DiagnosisResult, FaultInfo } from './type';
 import Toolbar from './components/Toolbar';
 import ErrorBanner from './components/ErrorBanner';
 import ThinkingBlock from './components/ThinkingBlock';
 import DiagnosisCard from './components/DiagnosisCard';
 import FaultCard from './components/FaultCard';
 import OutputPanel from './components/OutputPanel';
+import ReplyStatus, { ElapsedTime, MessageTime } from './components/ReplyStatus';
 import Timeline from './components/Timeline';
-import { applyEvent, finalizeSteps, isTimelineEvent, resolveApproval, type TimelineStep } from './timeline';
+import { applyEvent, finalizeSteps, isTimelineEvent, resolveApproval } from './timeline';
 import ApprovalModal, { type ApprovalEvent } from './components/ApprovalModal';
+import InvestigationHistory from './components/InvestigationHistory';
+import ThemeToggle from './components/ThemeToggle';
+import { investigationTitle, loadInvestigations, saveInvestigations, type Investigation, type InvestigationTurn, type Reply } from './investigations';
+
+const API_URL = 'http://127.0.0.1:8000/api/agent';
+const NEAR_BOTTOM_PX = 48;
+
+type TurnTarget = { id: string; turn_id: string };
+
+type SendRequest = {
+  endpoint: 'diagnose_agent' | 'diagnose_workflow' | 'chat' | 'chat_once' | 'diagnose_structured' | 'extract_fault';
+  messages: (Message & { investigation?: TurnTarget })[];
+  mockError?: string;
+};
+
+const EMPTY_REPLY: Reply = { output: '', thinking: '', usage: null, steps: [], run: null, error: null };
+const EMPTY_TURNS: InvestigationTurn[] = [];
+
+function investigationRequest(id: string, turn: InvestigationTurn): SendRequest {
+  return {
+    endpoint: 'diagnose_agent',
+    messages: [{ role: 'user', content: turn.question, investigation: { id, turn_id: turn.id } }],
+  };
+}
 
 const App: React.FC = () => {
   const [prompt, setPrompt] = useState('');
-  const [output, setOutput] = useState('');
-  // 思考过程
-  const [thinking, setThinking] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [usage, setUsage] = useState<Usage | null>(null);
-  // 流式模式开关
+  const [mode, setMode] = useState<ComposerMode>('diagnose_agent');
   const [streamMode, setStreamMode] = useState(true);
-
   const [faultInfo, setFaultInfo] = useState<FaultInfo | null>(null);
-
-  // 错误态：独立于 output——错误是「状态」不是文本，UI 上单独渲染成 banner
-  const [error, setError] = useState<LLMErrorInfo | null>(null);
-  // 调试：故障注入下拉框选的值（"" = 不注入），传给后端的 mock_error 字段
   const [mockError, setMockError] = useState('');
-
-  // 维护历史对话记录
   const [history, setHistory] = useState<Message[]>([]);
-
-  // 结构化诊断结果：独立状态，渲染成卡片而不是拼进 output 文本
   const [structured, setStructured] = useState<DiagnosisResult | null>(null);
-
-  // 排查时间线：step / tool_call / tool_result 等过程事件折叠成的步骤列表
-  const [steps, setSteps] = useState<TimelineStep[]>([]);
-
-  // 待处理的人工审批：approval_required 事件到达时填上，用户点批准/拒绝后清空。
-  // 后端 agent_loop 此时正挂起等 /api/agent/approve，SSE 流保持打开
   const [pendingApproval, setPendingApproval] = useState<ApprovalEvent | null>(null);
-
-  // 用于取消请求
+  const [reply, setReply] = useState(EMPTY_REPLY);
+  const [investigations, setInvestigations] = useState<Investigation[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  const [showInvestigation, setShowInvestigation] = useState(true);
+  const [developerRequest, setDeveloperRequest] = useState<SendRequest | null>(null);
+  const [showLatestButton, setShowLatestButton] = useState(false);
+  const storedCases = useRef(new Map<string, Investigation>());
+  const pendingHistoryWrite = useRef(Promise.resolve());
   const abortRef = useRef<AbortController | null>(null);
+  const scrollAreaRef = useRef<HTMLElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const historyDrawerRef = useRef<HTMLDialogElement>(null);
+  const followLatest = useRef(true);
 
-  /**
-   * 发送一条对话的核心逻辑（流式/非流式共用）。
-   * 抽出来的原因：「重试」按钮要复用它——参数就是要发的完整消息列表，
-   * 重试时直接把 history（末尾是没得到回复的 user message）再传进来即可。
-   */
-  const send = async (messagesToSend: Message[], url = 'http://127.0.0.1:8000/api/agent/chat') => {
-    setOutput('');
-    setLoading(true);
-    setUsage(null);
-    setError(null);
-    setStructured(null);
-    setFaultInfo(null);
-    setThinking('');
-    setSteps([]);
+  const activeInvestigation = investigations.find((investigation) => investigation.id === activeId);
+  const turns = activeInvestigation?.turns ?? EMPTY_TURNS;
+  const latestTurn = turns.at(-1);
+  const lastRequest = showInvestigation
+    ? activeId && latestTurn ? investigationRequest(activeId, latestTurn) : null
+    : developerRequest;
+  const currentRun = showInvestigation ? latestTurn?.run : reply.run;
+  const stopping = currentRun?.status === 'stopping';
+  const loading = currentRun?.status === 'running' || stopping;
+  const developerLoading = !showInvestigation && loading;
 
-    // ---------- 非流式 ----------
-    if (!streamMode) {
-      try {
-        const res = await fetch('http://127.0.0.1:8000/api/agent/chat_once', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          // mockError 为空字符串时 undefined 字段会被 JSON.stringify 丢弃，不影响正常请求
-          body: JSON.stringify({ messages: messagesToSend, mock_error: mockError || undefined }),
-        });
-        // 后端出错时返回 HTTPException，body 是 {detail: {code, message, retryable}}
-        if (!res.ok) {
-          const data = await res.json().catch(() => null);
-          setError(
-            data?.detail ?? { code: 'http_error', message: `HTTP ${res.status}`, retryable: false },
-          );
-          return;
-        }
-        const data = await res.json();
-        setOutput(data.answer);
-        setUsage(data.usage);
-        // 成功才追加 assistant。user message 在 handleDiagnose 里已写进 history
-        setHistory((prev) => [...prev, { role: 'assistant', content: data.answer }]);
-      } catch (err) {
-        setError({ code: 'client', message: `请求失败：${err}`, retryable: false });
-      } finally {
-        setLoading(false);
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 48rem)');
+    const closeDrawerOnDesktop = () => {
+      if (desktop.matches) historyDrawerRef.current?.close();
+    };
+    desktop.addEventListener('change', closeDrawerOnDesktop);
+    return () => desktop.removeEventListener('change', closeDrawerOnDesktop);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadInvestigations().then((cases) => {
+      if (cancelled) return;
+      storedCases.current = new Map(cases.map((investigation) => [investigation.id, investigation]));
+      setInvestigations(cases);
+      setHistoryLoaded(true);
+    }).catch(() => {
+      if (cancelled) return;
+      setStorageError(true);
+      setHistoryLoaded(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!historyLoaded) return;
+    const changed = investigations.filter((investigation) => storedCases.current.get(investigation.id) !== investigation);
+    if (changed.length === 0) return;
+    for (const investigation of changed) storedCases.current.set(investigation.id, investigation);
+    pendingHistoryWrite.current = pendingHistoryWrite.current.then(() => saveInvestigations(changed)).catch(() => {
+      for (const investigation of changed) {
+        if (storedCases.current.get(investigation.id) === investigation) storedCases.current.delete(investigation.id);
       }
-      return;
+      setStorageError(true);
+    });
+  }, [historyLoaded, investigations]);
+
+  const updateScrollPosition = useCallback((area: HTMLElement) => {
+    const distance = area.scrollHeight - area.clientHeight - area.scrollTop;
+    followLatest.current = distance <= NEAR_BOTTOM_PX;
+    setShowLatestButton(!followLatest.current);
+  }, []);
+
+  const scrollToLatest = () => {
+    followLatest.current = true;
+    const area = scrollAreaRef.current;
+    if (area) area.scrollTop = area.scrollHeight;
+    setShowLatestButton(false);
+  };
+
+  useLayoutEffect(() => {
+    const area = scrollAreaRef.current;
+    if (area && followLatest.current) area.scrollTop = area.scrollHeight;
+  }, [activeId, faultInfo, reply, showInvestigation, structured, turns]);
+
+  useEffect(() => {
+    const area = scrollAreaRef.current;
+    const transcript = transcriptRef.current;
+    if (!area || !transcript) return;
+
+    const observer = new ResizeObserver((entries) => {
+      // 输入框长高或窗口缩小时，保持正在跟随的回复可见。展开证据时只更新滚动状态。
+      if (followLatest.current && entries.some((entry) => entry.target === area)) {
+        area.scrollTop = area.scrollHeight;
+      }
+      updateScrollPosition(area);
+    });
+    observer.observe(area);
+    observer.observe(transcript);
+    return () => observer.disconnect();
+  }, [updateScrollPosition]);
+
+  const updateReply = (target: TurnTarget | undefined, update: (value: Reply) => Reply) => {
+    if (target) {
+      setInvestigations((prev) => prev.map((investigation) => investigation.id === target.id ? {
+        ...investigation,
+        turns: investigation.turns.map((turn) => turn.id === target.turn_id ? { ...turn, ...update(turn) } : turn),
+      } : investigation));
+    } else {
+      setReply(update);
+    }
+  };
+
+  const send = async (request: SendRequest) => {
+    if (abortRef.current) return;
+    scrollToLatest();
+    const { endpoint, messages } = request;
+    const target = messages.at(-1)?.investigation;
+    const controller = new AbortController();
+    const startedAt = performance.now();
+    abortRef.current = controller;
+    const update = (change: (value: Reply) => Reply) => updateReply(target, change);
+    update((prev) => ({
+      ...EMPTY_REPLY,
+      output: target ? prev.output : '',
+      steps: target ? prev.steps : [],
+      run: { status: 'running', startedAt },
+    }));
+    if (target) {
+      setShowInvestigation(true);
+    } else {
+      setDeveloperRequest(request);
+      setShowInvestigation(false);
+      setStructured(null);
+      setFaultInfo(null);
     }
 
-    // ---------- 流式（POST + 手动读流）----------
-    abortRef.current = new AbortController();   // 每次请求都是新的，不能用旧的
+    let failure: LLMErrorInfo | null = null;
     try {
-      const res = await fetch(url, {
+      const res = await fetch(`${API_URL}/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: messagesToSend, mock_error: mockError || undefined }),
-        // body: JSON.stringify({ messages: messagesToSend, mock_error: mockError || undefined, stop: ["##", "-"] }),
-        signal: abortRef.current.signal,        // 配合停止按钮（见最后）
+        body: JSON.stringify({ messages, mock_error: request.mockError || undefined }),
+        signal: controller.signal,
       });
+      controller.signal.throwIfAborted();
 
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setError(
-          data?.detail ?? { code: 'http_error', message: `HTTP ${res.status}`, retryable: false },
-        );
+        const detail = data?.detail;
+        failure = typeof detail?.message === 'string'
+          ? { code: detail.code ?? 'http_error', message: detail.message, retryable: detail.retryable === true }
+          : { code: 'http_error', message: `HTTP ${res.status}`, retryable: false };
         return;
       }
 
-      // 如果响应没有 body，抛出错误
+      if (endpoint === 'chat_once' || endpoint === 'diagnose_structured' || endpoint === 'extract_fault') {
+        const data = await res.json();
+        controller.signal.throwIfAborted();
+        if (endpoint === 'chat_once') {
+          update((prev) => ({ ...prev, output: data.answer, usage: data.usage }));
+          setHistory([...messages, { role: 'assistant', content: data.answer }]);
+        } else {
+          update((prev) => ({ ...prev, usage: data.usage }));
+          if (endpoint === 'diagnose_structured') setStructured(data.data);
+          else setFaultInfo(data.data);
+        }
+        return;
+      }
+
       if (!res.body) throw new Error('响应没有 body');
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let fullText = '';
-      let finished = false;
 
-      /**
-       * 真正的生产实现还会加一个保护：buffer 长度上限（比如 1MB）——如果后端出问题一直不发 \n\n，buffer 会无限膨胀撑爆内存
-       * 如果出现撑爆现象：防御顺序：限上限（断连报错）→ 用更严谨的协议（长度前缀）→ 背压（让上游慢下来）
-       */
       while (true) {
         const { done, value } = await reader.read();
+        controller.signal.throwIfAborted();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
@@ -129,96 +229,105 @@ const App: React.FC = () => {
 
         for (const part of parts) {
           if (!part.startsWith('data: ')) continue;
-          const raw = part.slice(6);
-          // if (raw === '[DONE]') { finished = true; break; }
-
-          const evt = JSON.parse(raw) as StreamEvent;
-          if (evt.type === 'done') { finished = true; break; }
-          // 过程事件统一交给时间线 reducer，不再拼进 output / thinking 文本
-          if (isTimelineEvent(evt)) {
-            setSteps((prev) => applyEvent(prev, evt));
-            // 审批事件额外触发弹窗（时间线里同时把该工具标成"待审批"）
-            if (evt.type === 'approval_required') {
-              setPendingApproval(evt);
+          const evt = JSON.parse(part.slice(6)) as StreamEvent;
+          if (evt.type === 'done') {
+            if (endpoint === 'chat' && fullText) {
+              setHistory([...messages, { role: 'assistant', content: fullText }]);
             }
+            return;
           }
-          else if (evt.type === 'reasoning') {
-            setThinking((prev) => prev + evt.text);   // 打字机效果靠累积
-          }
-          else if (evt.type === 'content') {
+          if (isTimelineEvent(evt)) {
+            update((prev) => ({ ...prev, steps: applyEvent(prev.steps, evt) }));
+            if (evt.type === 'approval_required') setPendingApproval(evt);
+          } else if (evt.type === 'reasoning') {
+            update((prev) => ({ ...prev, thinking: prev.thinking + evt.text }));
+          } else if (evt.type === 'content') {
             fullText += evt.text;
-            setOutput((prev) => prev + evt.text);   // 打字机效果靠累积
+            const answer = fullText;
+            update((prev) => ({ ...prev, output: answer }));
           } else if (evt.type === 'usage') {
-            setUsage({
-              prompt_tokens: evt.prompt_tokens,
-              completion_tokens: evt.completion_tokens,
-              total_tokens: evt.total_tokens,
-            });
+            update((prev) => ({
+              ...prev,
+              usage: {
+                prompt_tokens: evt.prompt_tokens,
+                completion_tokens: evt.completion_tokens,
+                total_tokens: evt.total_tokens,
+              },
+            }));
           } else if (evt.type === 'error') {
-            // 后端协议内错误（SSE 仍是 200 + 正常收尾）：已显示的内容保留，
-            // error 进独立状态渲染成 banner
-            setError({ code: evt.code, message: evt.message, retryable: evt.retryable });
-            finished = true;
-            break;
+            failure = { code: evt.code, message: evt.message, retryable: evt.retryable };
+            return;
           }
         }
-        if (finished) break;
       }
-
-      // ★ 关键一步：成功才写回历史（模型才有"记忆"）。
-      // 出错时不追加 assistant——此时 history 末尾还是那条 user message，
-      // 正好留给重试复用。空回复（没收到任何 content）也不算成功
-      if (fullText) {
-        setHistory((prev) => [...prev, { role: 'assistant', content: fullText }]);
-      }
+      failure = { code: 'stream_interrupted', message: '响应在结束前断开。', retryable: true };
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        // 用户主动取消：已收到的内容保留
-        setOutput((prev) => prev + '\n[已停止]');
-      } else {
-        setError({ code: 'client', message: `请求失败：${err}`, retryable: false });
+      if (!controller.signal.aborted) {
+        failure = { code: 'client', message: `请求失败：${err}`, retryable: !!target };
       }
     } finally {
-      setLoading(false);      // 流式没有 loading 自然结束的时机，在这里兜底
-      setSteps(finalizeSteps); // 不管正常结束、出错还是停止，都把没跑完的步骤 / 工具收尾
-      setPendingApproval(null); // 流都结束了，审批框不可能再有结果——后端超时会自动按拒绝处理
+      const stopped = controller.signal.aborted;
+      const run: ReplyRun = {
+        status: stopped ? 'stopped' : failure ? 'failed' : 'completed',
+        finishedAt: Date.now(),
+        elapsedMs: performance.now() - startedAt,
+      };
+      const error = stopped ? null : failure;
+      controller.abort();
+      abortRef.current = null;
+      update((prev) => ({ ...prev, steps: finalizeSteps(prev.steps), run, error }));
+      setPendingApproval(null);
     }
   };
 
-  // 工作流诊断：固定流水线（提取→grep→总结），走 diagnose_workflow 接口
-  const handleWorkflow = () => {
-    if (!prompt.trim()) {
-      setError({ code: 'input_required', message: '请输入故障描述', retryable: false });
-      return;
-    }
-    send([{ role: 'user', content: prompt }], 'http://127.0.0.1:8000/api/agent/diagnose_workflow');
+  const stopRequest = () => {
+    const controller = abortRef.current;
+    if (!controller || controller.signal.aborted) return;
+    updateReply(lastRequest?.messages.at(-1)?.investigation, (prev) => prev.run?.status === 'running'
+      ? { ...prev, run: { ...prev.run, status: 'stopping' } }
+      : prev);
+    setPendingApproval(null);
+    controller.abort();
+    composerRef.current?.focus({ preventScroll: true });
   };
 
-  // Agent 诊断：模型自主决定调工具/停止（手写 Agent 循环）
-  const handleAgent = () => {
-    if (!prompt.trim()) {
-      setError({ code: 'input_required', message: '请输入故障描述', retryable: false });
-      return;
-    }
-    send([{ role: 'user', content: prompt }], 'http://127.0.0.1:8000/api/agent/diagnose_agent');
+  const retryLastRequest = () => {
+    if (!lastRequest || abortRef.current) return;
+    send(lastRequest);
+    composerRef.current?.focus({ preventScroll: true });
   };
 
   const handleDiagnose = () => {
-    if (!prompt.trim()) {
-      setError({ code: 'input_required', message: '请输入故障描述', retryable: false });
-      return;
-    }
-    // user message 一旦「发出」就先写进 history——即使后端报错，这句话也是
-    // 对话的一部分；失败时它留在末尾，「重试」直接拿整个 history 重发
-    const newHistory = [...history, { role: 'user', content: prompt } as Message];
-    setHistory(newHistory);
-    send(newHistory);
+    const turn: InvestigationTurn = { ...EMPTY_REPLY, id: crypto.randomUUID(), question: prompt, sentAt: Date.now() };
+    const id = activeId ?? turn.id;
+    setActiveId(id);
+    setInvestigations((prev) => activeId ? prev.map((investigation) => investigation.id === id
+      ? { ...investigation, draft: '', turns: [...investigation.turns, turn] }
+      : investigation) : [{ id, draft: '', turns: [turn] }, ...prev]);
+    setPrompt('');
+    send(investigationRequest(id, turn));
   };
 
-  // 重试：history 末尾应该是上次失败的 user message，原样重发
-  const handleRetry = () => {
-    if (history[history.length - 1]?.role === 'user') {
-      send(history);
+  const handleSubmit = () => {
+    if (!historyLoaded || abortRef.current) return;
+    if (mode === 'approval') {
+      send({
+        endpoint: 'diagnose_agent',
+        messages: [{ role: 'user', content: '审批联调' }],
+        mockError: 'approval',
+      });
+      return;
+    }
+    if (!prompt.trim()) return;
+    if (mode === 'diagnose_agent') {
+      handleDiagnose();
+      return;
+    }
+    const message = { role: 'user', content: prompt } as const;
+    if (mode === 'chat') {
+      send({ endpoint: streamMode ? 'chat' : 'chat_once', messages: [...history, message], mockError });
+    } else {
+      send({ endpoint: mode, messages: [message] });
     }
   };
 
@@ -229,9 +338,12 @@ const App: React.FC = () => {
     const approval = pendingApproval;
     if (!approval) return;
     setPendingApproval(null);
-    setSteps((prev) => resolveApproval(prev, approval.approval_id, approved));
+    updateReply(lastRequest?.messages.at(-1)?.investigation, (prev) => ({
+      ...prev,
+      steps: resolveApproval(prev.steps, approval.approval_id, approved),
+    }));
     try {
-      await fetch('http://127.0.0.1:8000/api/agent/approve', {
+      await fetch(`${API_URL}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ approval_id: approval.approval_id, approved }),
@@ -241,141 +353,236 @@ const App: React.FC = () => {
     }
   };
 
-  // 结构化诊断：调 /api/agent/diagnose_structured，返回字段级数据渲染卡片
-  const handleStructuredDiagnose = async () => {
-    if (!prompt.trim()) return;
-    setOutput('');
-    setThinking('');
-    setStructured(null);
-    setUsage(null);
-    setError(null);
-    setLoading(true);
-    setFaultInfo(null);
-    setSteps([]);
-    try {
-      const res = await fetch('http://127.0.0.1:8000/api/agent/diagnose_structured', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: prompt }],
-          mock_error: mockError || undefined,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.detail ?? { code: 'http_error', message: `HTTP ${res.status}`, retryable: false });
-        return;
-      }
-      const data = await res.json();
-      setStructured(data.data);
-      setUsage(data.usage);
-    } catch (err) {
-      setError({ code: 'client', message: `请求失败：${err}`, retryable: false });
-    } finally {
-      setLoading(false);
+  const changeMode = (nextMode: ComposerMode) => {
+    setMode(nextMode);
+    if (nextMode === 'diagnose_agent' && !showInvestigation) {
+      scrollToLatest();
+      setShowInvestigation(true);
     }
   };
 
-  // 故障要素提取：调 /api/agent/extract_fault，返回故障要素数据
-  const handleExtractFault = async () => {
-    if (!prompt.trim()) return;
-    setOutput('');
-    setThinking('');
-    setStructured(null);
-    setUsage(null);
-    setError(null);
-    setLoading(true);
-    setSteps([]);
-    try {
-      const res = await fetch('http://127.0.0.1:8000/api/agent/extract_fault', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: prompt }],
-          mock_error: mockError || undefined,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.detail ?? { code: 'http_error', message: `HTTP ${res.status}`, retryable: false });
-        return;
-      }
-      const data = await res.json();
-      setFaultInfo(data.data);
-      setUsage(data.usage);
-    } catch (err) {
-      setError({ code: 'client', message: `请求失败：${err}`, retryable: false });
-    } finally {
-      setLoading(false);
+  const switchView = () => {
+    if (abortRef.current) return;
+    scrollToLatest();
+    if (!showInvestigation) setMode('diagnose_agent');
+    setShowInvestigation(!showInvestigation);
+    composerRef.current?.focus({ preventScroll: true });
+  };
+
+  const openInvestigation = (investigation?: Investigation) => {
+    if (abortRef.current) return;
+    historyDrawerRef.current?.close();
+    scrollToLatest();
+    const nextId = investigation?.id ?? null;
+    if (activeId !== nextId) {
+      setInvestigations((prev) => prev.map((item) => item.id === activeId && item.draft !== prompt
+        ? { ...item, draft: prompt }
+        : item));
+      setPrompt(investigation?.draft ?? '');
+    } else if (!nextId) {
+      setPrompt('');
     }
+    setActiveId(nextId);
+    setShowInvestigation(true);
+    setReply(EMPTY_REPLY);
+    setHistory([]);
+    setMode('diagnose_agent');
+    setMockError('');
+    setStructured(null);
+    setFaultInfo(null);
+    setPendingApproval(null);
+    setDeveloperRequest(null);
+    composerRef.current?.focus({ preventScroll: true });
+  };
+
+  const updateInvestigationDetails = (id: string, details: Pick<Investigation, 'title' | 'pinned' | 'removedAt'>) => {
+    if (abortRef.current) return;
+    if (id === activeId && details.removedAt !== undefined) openInvestigation();
+    setInvestigations((prev) => prev.map((item) => item.id === id ? { ...item, ...details } : item));
+  };
+
+  const historyProps = {
+    cases: investigations,
+    activeId: showInvestigation ? activeId : null,
+    disabled: !historyLoaded || loading,
+    loaded: historyLoaded,
+    storageError,
+    onOpen: openInvestigation,
+    onNew: () => openInvestigation(),
+    onUpdate: updateInvestigationDetails,
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 font-sans text-zinc-200 antialiased">
-      <header className="sticky top-0 z-40 border-b border-zinc-800/70 bg-zinc-950/80 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-3xl items-center gap-3 px-6">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/10 ring-1 ring-sky-500/30">
-            <svg viewBox="0 0 24 24" className="h-4 w-4 text-sky-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" />
-            </svg>
+    <div
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+            event.keyCode === 229 || !loading || stopping || pendingApproval) return;
+        event.preventDefault();
+        stopRequest();
+      }}
+      className="flex h-dvh overflow-hidden bg-canvas font-sans text-body antialiased"
+    >
+      <aside className="hidden w-60 shrink-0 border-r border-line bg-sidebar md:block lg:w-64">
+        <InvestigationHistory {...historyProps} />
+      </aside>
+
+      <dialog
+        ref={historyDrawerRef}
+        id="investigation-drawer"
+        aria-label="调查侧栏"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') event.stopPropagation();
+        }}
+        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-64 max-w-[85vw] border-r border-line-strong bg-surface p-0 text-body backdrop:bg-scrim"
+      >
+        <InvestigationHistory {...historyProps} onClose={() => historyDrawerRef.current?.close()} />
+      </dialog>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="shrink-0 border-b border-line">
+          <div className="workspace-scroll overflow-hidden">
+            <div className="workspace-column flex h-14 items-center gap-2 sm:gap-3">
+              <button
+                type="button"
+                aria-label="打开历史调查"
+                aria-haspopup="dialog"
+                aria-controls="investigation-drawer"
+                onClick={() => historyDrawerRef.current?.showModal()}
+                className="min-h-9 shrink-0 rounded-lg border border-line-strong px-2.5 text-xs font-medium text-secondary hover:bg-interactive md:hidden"
+              >
+                历史
+              </button>
+              <div className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-tint ring-1 ring-accent-line/35 min-[360px]:flex">
+                <svg viewBox="0 0 24 24" className="h-4 w-4 text-accent" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" />
+                </svg>
+              </div>
+              <div className="flex min-w-0 items-baseline gap-2">
+                <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">DevSentinel</h1>
+                {showInvestigation && activeInvestigation && (
+                  <span className="hidden min-w-0 truncate text-xs text-muted sm:inline" title={investigationTitle(activeInvestigation)}>
+                    {investigationTitle(activeInvestigation)}
+                  </span>
+                )}
+              </div>
+              <div className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
+                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${loading ? 'animate-pulse bg-accent-line' : 'bg-success'}`} />
+                <span role="status">{!historyLoaded ? '加载中' : stopping ? '停止中' : pendingApproval ? '待审批' : loading ? (showInvestigation ? '诊断中' : '运行中') : '就绪'}</span>
+                {currentRun?.status === 'running' && (
+                  <ElapsedTime key={currentRun.startedAt} startedAt={currentRun.startedAt} />
+                )}
+              </div>
+              <ThemeToggle />
+            </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <h1 className="text-[15px] font-semibold tracking-tight text-zinc-100">DevSentinel</h1>
-            <span className="hidden text-xs text-zinc-500 sm:inline">AI 值班助手</span>
+        </header>
+
+        <main
+          ref={scrollAreaRef}
+          aria-label={showInvestigation ? '调查对话' : '开发工具结果'}
+          tabIndex={0}
+          onScroll={(event) => updateScrollPosition(event.currentTarget)}
+          className="workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain focus-visible:-outline-offset-2 focus-visible:outline-accent-line"
+        >
+          <div ref={transcriptRef} className="workspace-column flex min-h-full flex-col gap-5 py-5 sm:py-8">
+            <div hidden={!showInvestigation} className="flex flex-1 flex-col gap-5">
+              {turns.length === 0
+                ? (
+                  <div className="m-auto max-w-md py-8 text-center">
+                    <h2 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">要排查什么故障？</h2>
+                    <p className="mt-3 text-sm leading-6 text-muted">粘贴告警、日志或报错，开始调查。</p>
+                  </div>
+                )
+                : turns.map((turn) => {
+                  const latestRequest = latestTurn?.id === turn.id;
+                  const running = showInvestigation && loading && latestRequest;
+                  const retry = latestRequest ? retryLastRequest : undefined;
+                  return (
+                    <article key={turn.id} className="space-y-3">
+                      <div className="flex flex-col items-end gap-1.5">
+                        <p className="max-w-[90%] rounded-2xl bg-accent-tint px-4 py-3 text-sm leading-6 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
+                          {turn.question}
+                        </p>
+                        <div className="px-1 text-xs text-muted">
+                          <MessageTime at={turn.sentAt} label="发送时间" />
+                        </div>
+                      </div>
+                      <ThinkingBlock thinking={turn.thinking} />
+                      {/* 同一轮结束后保留用户正在查看的工具详情。 */}
+                      {turn.steps.length > 0 && (
+                        <details open={latestRequest} className="rounded-xl border border-line px-4 py-3 text-sm text-muted">
+                          <summary className="cursor-pointer">查看本轮排查过程</summary>
+                          <div className="mt-3"><Timeline steps={turn.steps} /></div>
+                        </details>
+                      )}
+                      {(running || turn.output) && (
+                        <OutputPanel output={turn.output} loading={running} streamMode usage={turn.usage} chat />
+                      )}
+                      <ReplyStatus run={turn.run} onRetry={retry} />
+                      {turn.error && <ErrorBanner error={turn.error} loading={loading} onRetry={retry} />}
+                    </article>
+                  );
+                })}
+            </div>
+            <div hidden={showInvestigation} className="flex flex-col gap-5">
+              <ThinkingBlock thinking={reply.thinking} />
+              <Timeline steps={reply.steps} />
+              {structured && <DiagnosisCard data={structured} usage={reply.usage} />}
+              {faultInfo && <FaultCard data={faultInfo} usage={reply.usage} />}
+              {!structured && !faultInfo && (reply.output || developerLoading) && (
+                <OutputPanel output={reply.output} loading={developerLoading}
+                  streamMode={developerRequest?.endpoint !== 'chat_once'} usage={reply.usage} />
+              )}
+              <ReplyStatus run={reply.run} onRetry={retryLastRequest} />
+              {reply.error && <ErrorBanner error={reply.error} loading={developerLoading} onRetry={retryLastRequest} />}
+            </div>
           </div>
-          <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
-            <span className={`h-1.5 w-1.5 rounded-full ${loading ? 'animate-pulse bg-sky-400' : 'bg-emerald-500/80'}`} />
-            {loading ? '诊断中' : '就绪'}
-            <span className="ml-2 rounded-md border border-zinc-800 px-1.5 py-0.5 font-mono text-[10px]">v0.1.0</span>
+        </main>
+
+        <footer className="relative shrink-0 border-t border-line bg-canvas">
+          {showLatestButton && (
+            <button
+              type="button"
+              onClick={() => {
+                scrollToLatest();
+                scrollAreaRef.current?.focus({ preventScroll: true });
+              }}
+              className="absolute bottom-full left-1/2 z-10 mb-3 -translate-x-1/2 rounded-full border border-line-strong bg-surface px-3 py-1.5 text-xs text-body shadow-lg transition hover:bg-interactive"
+            >
+              <span aria-hidden="true">↓ </span>回到最新
+            </button>
+          )}
+          <div className="workspace-scroll overflow-hidden">
+            <div className="workspace-column py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <Toolbar
+                inputRef={composerRef}
+                prompt={prompt}
+                onPromptChange={setPrompt}
+                loading={loading}
+                stopping={stopping}
+                hasInvestigation={turns.length > 0}
+                mode={mode}
+                onModeChange={changeMode}
+                streamMode={streamMode}
+                onStreamModeChange={setStreamMode}
+                onSubmit={handleSubmit}
+                onStop={stopRequest}
+                mockError={mockError}
+                onMockErrorChange={setMockError}
+                viewAction={developerRequest ? {
+                  label: showInvestigation ? '查看开发结果' : '返回调查',
+                  onClick: switchView,
+                } : undefined}
+              />
+            </div>
           </div>
-        </div>
-      </header>
+        </footer>
+      </div>
 
-      <main className="mx-auto max-w-3xl space-y-5 px-6 py-8">
-        <Toolbar
-          prompt={prompt}
-          onPromptChange={setPrompt}
-          loading={loading}
-          streamMode={streamMode}
-          onToggleStream={() => setStreamMode(!streamMode)}
-          onDiagnose={handleDiagnose}
-          onStop={() => abortRef.current?.abort()}
-          onNewChat={() => {
-            setOutput('');
-            setUsage(null);
-            setHistory([]);
-            setPrompt('');
-            setError(null);
-            setStructured(null);
-            setFaultInfo(null);
-            setThinking('');
-            setSteps([]);
-            setPendingApproval(null);
-          }}
-          onStructured={handleStructuredDiagnose}
-          onExtract={handleExtractFault}
-          onWorkflow={handleWorkflow}
-          onAgent={handleAgent}
-          mockError={mockError}
-          onMockErrorChange={setMockError}
-        />
-
-        {error && <ErrorBanner error={error} loading={loading} onRetry={handleRetry} />}
-
-        <ThinkingBlock thinking={thinking} />
-
-        <Timeline steps={steps} />
-
-        {structured && !faultInfo && <DiagnosisCard data={structured} usage={usage} />}
-
-        {faultInfo && !structured && <FaultCard data={faultInfo} usage={usage} />}
-
-        {!structured && !faultInfo && (
-          <OutputPanel output={output} loading={loading} streamMode={streamMode} usage={usage} />
-        )}
-      </main>
-
-      {pendingApproval && <ApprovalModal approval={pendingApproval} onResolve={handleApproval} />}
+      {pendingApproval && <ApprovalModal approval={pendingApproval} onResolve={handleApproval} onStop={stopRequest} />}
     </div>
   );
 }

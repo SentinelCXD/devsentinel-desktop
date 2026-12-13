@@ -3,7 +3,7 @@ import type { StreamEvent } from './type';
 // 排查时间线的数据模型：把扁平的 SSE 事件流折叠成「步骤 → 工具调用」两层结构。
 // 和组件分开放：这里是纯函数，不碰 React，方便单测和复用。
 
-export type ToolStatus = 'running' | 'awaiting_approval' | 'done' | 'error' | 'cancelled';
+export type ToolStatus = 'running' | 'awaiting_approval' | 'done' | 'error' | 'cancelled' | 'no_result';
 
 export interface ToolItem {
   id?: string;              // tool_call_id，后端带了就按它配对，没带就按名字兜底
@@ -108,8 +108,8 @@ export function resolveApproval(steps: TimelineStep[], approvalId: string, appro
   }));
 }
 
-// 流结束（正常 / 出错 / 用户停止）时收尾：没跑完的步骤关掉，没回结果的工具标成已取消。
-// 待审批的也一样——审批框会随流关闭，挂着的 approvalId 不该留到下一次渲染
+// 流结束后只按收到的回执标记工具状态。执行中的工具没有回执时保留为未返回结果。
+// 待审批的工具随界面收尾，清掉 approvalId。
 export function finalizeSteps(steps: TimelineStep[]): TimelineStep[] {
   const now = Date.now();
   return steps.map((s) =>
@@ -121,7 +121,7 @@ export function finalizeSteps(steps: TimelineStep[]): TimelineStep[] {
           endedAt: s.endedAt ?? now,
           tools: s.tools.map((t) =>
             t.status === 'running' || t.status === 'awaiting_approval'
-              ? { ...t, status: 'cancelled', approvalId: undefined }
+              ? { ...t, status: t.status === 'running' ? 'no_result' : 'cancelled', approvalId: undefined }
               : t,
           ),
         },

@@ -8,11 +8,11 @@ const UsageChips: React.FC<{ usage: Usage }> = ({ usage }) => {
     ['合计', usage.total_tokens],
   ] as const;
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-500">
-      <span className="text-zinc-600">Tokens</span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-subtle">
+      <span className="text-subtle">Tokens</span>
       {items.map(([label, n]) => (
         <span key={label}>
-          {label} <span className="font-mono text-zinc-300 tabular-nums">{n.toLocaleString()}</span>
+          {label} <span className="font-mono text-secondary tabular-nums">{n.toLocaleString()}</span>
         </span>
       ))}
     </div>

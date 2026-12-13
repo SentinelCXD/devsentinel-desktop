@@ -3,6 +3,14 @@ export type Message = {
   content: string;
 };
 
+export type ComposerMode =
+  | 'diagnose_agent'
+  | 'chat'
+  | 'diagnose_workflow'
+  | 'diagnose_structured'
+  | 'extract_fault'
+  | 'approval';
+
 // 后端约定的错误结构：SSE 的 error 事件和 /chat_once 的错误 body 都是这个形状，
 // 前端只认 code 做分支，message 做展示，retryable 决定要不要显示「重试」按钮
 export interface LLMErrorInfo {
@@ -10,6 +18,11 @@ export interface LLMErrorInfo {
   message: string;
   retryable: boolean;
 }
+
+export type ReplyRun =
+  | { status: 'running' | 'stopping'; startedAt: number }
+  | { status: 'interrupted' }
+  | { status: 'completed' | 'stopped' | 'failed'; finishedAt: number; elapsedMs: number };
 
 // token 用量：usage 事件和 UsageChips 组件共用
 export type Usage = {

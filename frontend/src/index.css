@@ -3,6 +3,41 @@
 @theme {
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  --color-canvas: light-dark(#f8fafc, #09090b);
+  --color-sidebar: light-dark(#f1f4f8, #111113);
+  --color-surface: light-dark(#ffffff, #18181b);
+  --color-inset: light-dark(#f1f5f9, #101012);
+  --color-interactive: light-dark(#e8edf4, #27272a);
+  --color-interactive-hover: light-dark(#dce4ee, #3f3f46);
+  --color-line: light-dark(#d7dee8, #2a2a30);
+  --color-line-strong: light-dark(#bac5d3, #42424a);
+  --color-foreground: light-dark(#182235, #f4f4f5);
+  --color-body: light-dark(#29374c, #e4e4e7);
+  --color-secondary: light-dark(#415169, #c4c4cc);
+  --color-muted: light-dark(#52627a, #a1a1aa);
+  --color-subtle: light-dark(#5b6a80, #9999a3);
+  --color-accent: light-dark(#075985, #7dd3fc);
+  --color-accent-line: light-dark(#0284c7, #38bdf8);
+  --color-accent-tint: light-dark(#e5f2fb, #102330);
+  --color-action: light-dark(#0369a1, #38bdf8);
+  --color-action-hover: light-dark(#075985, #7dd3fc);
+  --color-on-action: light-dark(#ffffff, #08202d);
+  --color-success: light-dark(#047857, #34d399);
+  --color-warning: light-dark(#854d0e, #fcd34d);
+  --color-warning-tint: light-dark(#fef3c7, #302516);
+  --color-warning-line: light-dark(#b45309, #f59e0b);
+  --color-warning-action: light-dark(#92400e, #f59e0b);
+  --color-warning-hover: light-dark(#78350f, #fbbf24);
+  --color-on-warning: light-dark(#ffffff, #211505);
+  --color-elevated-risk: light-dark(#9a3412, #fdba74);
+  --color-elevated-risk-tint: light-dark(#ffedd5, #3d2415);
+  --color-danger: light-dark(#b4232d, #fca5a5);
+  --color-danger-line: light-dark(#dc2626, #f87171);
+  --color-danger-tint: light-dark(#fff0f0, #2f1b1e);
+  --color-danger-hover: light-dark(#ffe0e1, #402126);
+  --color-reasoning: light-dark(#7c3aed, #a78bfa);
+  --color-scrim: light-dark(rgb(24 34 53 / 45%), rgb(0 0 0 / 65%));
 }
 
 :root {
@@ -13,21 +48,49 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
 body {
   margin: 0;
-  background: var(--color-zinc-950);
+  background: var(--color-canvas);
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--color-sky-500) 35%, transparent);
+  background: color-mix(in oklab, var(--color-accent-line) 28%, transparent);
 }
 
 /* 细滚动条：长日志 / 工具结果区域里不抢视觉 */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-zinc-700) transparent;
+  scrollbar-color: var(--color-line-strong) transparent;
 }
 
 details > summary::-webkit-details-marker {
   display: none;
+}
+
+@utility workspace-scroll {
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+}
+
+@utility workspace-column {
+  @apply mx-auto w-full max-w-3xl px-4 sm:px-6;
+}
+
+@utility composer-select {
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 1rem center, right 0.75rem center;
+  background-repeat: no-repeat;
+  background-size: 0.25rem 0.25rem;
+
+  @media (forced-colors: active) {
+    appearance: auto;
+    background-image: none;
+  }
 }
