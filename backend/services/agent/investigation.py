@@ -46,7 +46,7 @@ def _error(code: str, message: str, retryable: bool = False) -> dict:
     return {"type": "error", "code": code, "message": message, "retryable": retryable}
 
 
-async def investigate(question: str, metadata: object) -> AsyncIterator[dict]:
+async def investigate(question: str, metadata: object, *, collaboration: bool = False) -> AsyncIterator[dict]:
     """仅接受桌面端的调查和提问标识，工具记录始终由服务端填入。"""
     try:
         if not isinstance(metadata, dict):
@@ -100,7 +100,14 @@ async def investigate(question: str, metadata: object) -> AsyncIterator[dict]:
 
             history = [message for key, prior in turns.items() if key != turn_key for message in prior]
             saved_length = len(turn)
-            async with aclosing(agent_loop(question, history=history, turn=turn)) as events:
+            if collaboration:
+                from .orchestrator import run_diagnosis
+
+                stream = run_diagnosis(question, investigation_id=case_key, run_id=turn_key,
+                                       history=history, turn=turn)
+            else:
+                stream = agent_loop(question, history=history, turn=turn)
+            async with aclosing(stream) as events:
                 async for event in events:
                     if len(turn) != saved_length:
                         # 工具调用和回填作为完整一组保存，客户端收到事件时已可恢复。

@@ -27,6 +27,7 @@ from services.agent import diagnose_workflow, agent_loop
 from services.agent.investigation import investigate
 # 人工审批：agent_loop 挂起时的唤醒入口
 from services.agent.loop import resolve_approval
+from services.agent.knowledge_api import router as knowledge_router
 
 # 引入LLM模型
 from services.llm.models import FaultInfo
@@ -50,6 +51,7 @@ async def lifespan(app: FastAPI):
 
 # 创建FastAPI应用实例，并设置标题为"DevSentinel Backend API"
 app = FastAPI(title="DevSentinel Backend API", lifespan=lifespan)
+app.include_router(knowledge_router)
 
 app.add_middleware(
     # 添加跨域中间件  允许前端访问后端API
@@ -83,6 +85,7 @@ async def diagnose(prompt: str):
 
 class ChatRequest(BaseModel):
     messages: list[dict]
+    collaboration: bool = False
     # 故障注入：联调前端错误态用。传 "rate_limit" 等 code 就直接返回对应错误，
     # 不用真把 DeepSeek 打挂
     mock_error: str | None = None
@@ -214,8 +217,16 @@ async def diagnose_agent(req: ChatRequest):
 
     async def gen():
         try:
-            events = (investigate(user_input, message["investigation"])
-                      if "investigation" in message else agent_loop(user_input))
+            if "investigation" in message:
+                events = investigate(user_input, message["investigation"], collaboration=req.collaboration)
+            elif req.collaboration:
+                from uuid import uuid4
+                from services.agent.orchestrator import run_diagnosis
+
+                ident = str(uuid4())
+                events = run_diagnosis(user_input, investigation_id=ident, run_id=ident)
+            else:
+                events = agent_loop(user_input)
             async with aclosing(events):
                 async for event in events:
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"

@@ -2,7 +2,7 @@ import asyncio
 import json
 import uuid
 import logging
-from typing import Any, AsyncIterator, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Sequence
 
 from services.llm.client import client, provider
 from services.mcp import manager as mcp_manager
@@ -11,6 +11,9 @@ from .registry import tool_schemas, call_tool, tool_level
 from .skills import skill_index
 from .context import build_context, message_dict
 from .evidence import unknown_citations, insufficient_citation_answer
+
+if TYPE_CHECKING:
+    from .orchestrator import DiagnosisRuntime
 
 logger = logging.getLogger(__name__)
 CONTEXT_MAX_BYTES = 64000
@@ -130,6 +133,7 @@ async def agent_loop(
     *,
     history: Sequence[dict] = (),
     turn: list[dict] | None = None,
+    runtime: "DiagnosisRuntime | None" = None,
 ) -> AsyncIterator[dict]:
     """手写 Agent 循环：模型决定调工具 → 执行 → 回填 → 再问，直到给结论。
 
@@ -164,10 +168,26 @@ async def agent_loop(
             "label": f"第 {step + 1} 轮思考",
         }
         try:
+            if runtime is not None and runtime.needs_final_report(MAX_OUTPUT_TOKENS):
+                yield {"type": "step_result", "name": "budget_summary", "data": {
+                    "reason": "为阶段性报告停止进一步调查", "budget": runtime.budget,
+                    "known_total_tokens": runtime.store.usage(runtime.run_id)["known_total_tokens"]}}
+                answer = await runtime.final_report(messages, MAX_OUTPUT_TOKENS)
+                if turn is not None:
+                    turn.append({"role": "assistant", "content": answer})
+                yield {"type": "content", "text": answer}
+                return
             schemas = tool_schemas() + mcp_manager.schemas()
-            context = build_context(messages, schemas, CONTEXT_MAX_BYTES)
+            request_messages = messages
+            if runtime is not None:
+                schemas += runtime.schemas()
+                request_messages = [
+                    {"role": "system", "content": system_prompt + runtime.context()}, *messages[1:]
+                ]
+            context = build_context(request_messages, schemas, CONTEXT_MAX_BYTES)
             logger.info("agent context bytes=%s->%s", context.original_bytes, context.sent_bytes)
-            resp = await client.chat.completions.create(
+            create = client.chat.completions.create if runtime is None else runtime.request
+            request_args = dict(
                 model=provider.model,
                 messages=context.messages,
                 # 本地 registry 工具 + 已连接 MCP server 的远程工具（未连接时为空）
@@ -175,8 +195,9 @@ async def agent_loop(
                 temperature=0.3,
                 max_tokens=MAX_OUTPUT_TOKENS,
             )
+            resp = await create(**request_args) if runtime is None else await create("parent", **request_args)
             total_tokens += resp.usage.total_tokens if resp.usage else 0  # 每轮累计真实消耗
-            if total_tokens > TOKEN_BUDGET:
+            if runtime is None and total_tokens > TOKEN_BUDGET:
                 messages.append({
                     "role": "system",
                     "content": "Token 使用已超过预算，请基于已有信息直接给结论，不要再调工具",
@@ -198,11 +219,15 @@ async def agent_loop(
                 return
 
         except Exception as e:
+            runtime_stopped = runtime is not None and (
+                not runtime.store.usage(runtime.run_id)["usage_complete"]
+                or runtime.store.usage(runtime.run_id)["known_total_tokens"] >= runtime.budget
+            )
             yield {
                 "type": "error",
-                "code": "llm_call_failed",
+                "code": "diagnosis_budget_stopped" if runtime_stopped else "llm_call_failed",
                 "message": str(e),
-                "retryable": step + 1 < max_steps,
+                "retryable": not runtime_stopped and step + 1 < max_steps,
             }
             return
 
@@ -212,13 +237,21 @@ async def agent_loop(
         if not msg.tool_calls:
             answer = msg.content or ""
             unknown = unknown_citations(answer, context.messages)
+            if runtime is not None:
+                unknown += runtime.unknown_evidence(answer)
             if unknown and not citation_repair_used and step + 1 < max_steps:
                 citation_repair_used = True
                 messages.append(msg)
+                repair_action = (
+                    "。请使用 search_docs 按完整 ID 补查，或删除不受支持的判断并说明证据不足。"
+                    if runtime is None else
+                    "。资料引用请使用 search_docs 按完整 ID 补查；E- 开头的现场证据用 get_evidence 核对，"
+                    "不能取得时删除不受支持的判断并说明证据不足。"
+                )
                 messages.append({"role": "system", "content": (
                     "引用核对发现下列资料正文未在本次工具上下文中提供：" + "、".join(unknown)
-                    + "。请使用 search_docs 按完整 ID 补查，或删除不受支持的判断并说明证据不足。"
-                    "Related 名称不能当作已见正文。请只引用实际可见且支持对应结论的资料。"
+                    + repair_action
+                    + "Related 名称不能当作已见正文。请只引用实际可见且支持对应结论的资料。"
                 )})
                 continue
             answer = insufficient_citation_answer(unknown) if unknown else answer
@@ -274,6 +307,9 @@ async def agent_loop(
                 continue
 
             name = tc.function.name
+            if runtime is not None and name in {"delegate_investigation", "get_evidence"}:
+                prep.append({"tc": tc, "coro": runtime.call(name, args)})
+                continue
             # 权限分级（HITL）：read 直接执行；write/danger 先请求人工审批。
             # MCP 工具的级别来自 server 的 annotations（client.py connect 时提取），
             # 本地工具来自 TOOL_REGISTRY 的 level 字段；查不到按 write 处理（fail-closed）。
@@ -306,7 +342,7 @@ async def agent_loop(
             # 否则走本地工具，丢进线程池并发执行
             else:
                 coro = asyncio.to_thread(call_tool, name, args)
-            prep.append({"tc": tc, "coro": coro})
+            prep.append({"tc": tc, "coro": coro, "record_evidence": level == "read", "args": args})
 
         # -------------------------------------------------------------
         # 阶段 2：并发执行
@@ -358,6 +394,8 @@ async def agent_loop(
             if call["id"] in tool_call_ids:
                 call["id"] = f"call_{uuid.uuid4().hex}"
             tool_call_ids.add(call["id"])
+            if runtime is not None and p.get("record_evidence"):
+                runtime.observe(f"parent_{call['id']}", tc.function.name, p["args"], result)
             observations.append({
                 "role": "tool",
                 "tool_call_id": call["id"],
