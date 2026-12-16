@@ -1,0 +1,17 @@
+{
+  "input": {
+    "title": "合成订单服务连接池上限过小",
+    "root_cause": "POOL_MAX=1 导致连接排队超时。",
+    "suggested_fix": "将连接池上限调整至本合成测试已验证的 20，并复核相同负载下的连接获取超时；实际环境需另行核对数据库连接预算。",
+    "evidence": [
+      "E1"
+    ]
+  },
+  "evidence_catalog": [
+    {
+      "evidence_id": "E1",
+      "source": "synthetic/semantic-variant.log:1",
+      "observation": "POOL_MAX=20, waiting=0, acquire_timeout=0"
+    }
+  ]
+}
