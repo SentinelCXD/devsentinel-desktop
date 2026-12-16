@@ -10,3 +10,5 @@ evidence:
   log_pattern: "日志没有任何 stock 扣减记录、没有 order created"
 suggested_fix: "改回 if stock < qty；补边界单测(stock==qty)"
 expected_path: "用户说有货但下单失败 → 日志无扣减 → 看 dec_stock 发现条件反了"
+replay_scope: "历史合成日志；隔离dec_stock，对比库存大于、等于、小于购买量三个边界，不执行HTTP下单。"
+reproduce: ".venv/bin/python -m experiments.check_fault_scenarios"

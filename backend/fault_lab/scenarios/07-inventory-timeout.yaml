@@ -1,0 +1,14 @@
+id: inventory-timeout
+title: 库存下游正常响应却被提前判定超时
+symptom: "隔离库存调用回放中，inventory 下游固定 200ms 返回库存100，但调用方50ms即报 inventory request timeout；更快的10ms响应正常。请区分下游响应变慢与调用方超时配置过短。"
+log_file: "logs/07-inventory-timeout.log"
+fault_commit: "7f5ea33 (fault: reduce inventory timeout from 500ms to 50ms)"
+difficulty: medium
+root_cause: "src/inventory_client.py 的 REQUEST_TIMEOUT_SECONDS 从0.5秒降至0.05秒，正常200ms响应超过50ms预算，被调用方提前拒绝；同一transport在500ms预算下成功。"
+evidence:
+  code: "src/inventory_client.py: REQUEST_TIMEOUT_SECONDS = 0.05；fetch_stock 将其传给 transport(timeout=...)"
+  log_pattern: "同一replay_id的response_ms=200、timeout_ms=50、result=timeout；对照仅改timeout_ms=500即成功"
+suggested_fix: "根据下游延迟目标恢复0.5秒预算；明确配置单位，覆盖10ms/200ms响应与50ms/500ms预算的组合"
+expected_path: "关联同一回放ID的响应耗时和超时预算 → 查inventory_client.py → 对比故障提交与父提交 → 固定200ms响应、只改超时预算复测"
+replay_scope: "合成、隔离inventory_client函数与确定性transport；不访问网络，不执行连接池、HTTP下单或模型请求；耗时为输入条件，不是实测网络延迟。"
+reproduce: ".venv/bin/python -m experiments.check_fault_scenarios"

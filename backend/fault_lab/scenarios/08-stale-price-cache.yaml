@@ -1,0 +1,14 @@
+id: stale-price-cache
+title: 价格缓存超过约定30秒仍返回旧值
+symptom: "隔离价格缓存回放中，商品1在t=1000缓存99.00，约定TTL为30秒；t=1060读取仍命中旧价99.00，未触发重新取价。请核对生效TTL及单位，不要把已有的零值回退问题当成本次根因。"
+log_file: "logs/08-stale-price-cache.log"
+fault_commit: "10ffdda (fault: treat cache TTL milliseconds as seconds)"
+difficulty: medium
+root_cause: "src/cache.py 的TTL从30.0改为30000.0，但set_price仍直接加到time.time()返回的秒数；缓存实际存活30000秒，t=1060仍未过期，返回t=1000的旧价。"
+evidence:
+  code: "src/cache.py: TTL = 30000.0；set_price 存储 time.time() + TTL，get_price 以秒比较过期时间"
+  log_pattern: "同一cache key在elapsed_seconds=60时effective_ttl_seconds=30000、result=hit price=99.00；仅改TTL为30后result=miss"
+suggested_fix: "TTL恢复30.0秒或在配置边界将毫秒除以1000；变量名标明单位，覆盖29/30/60秒边界"
+expected_path: "关联写入与60秒后的同key读取 → 查cache.py生效TTL和时间单位 → git_show故障提交 → 固定时钟仅改TTL复测"
+replay_scope: "合成、隔离cache函数与固定时钟；不执行HTTP、订单写入、后台刷新或模型请求；未声称旧价格已产生真实订单。"
+reproduce: ".venv/bin/python -m experiments.check_fault_scenarios"

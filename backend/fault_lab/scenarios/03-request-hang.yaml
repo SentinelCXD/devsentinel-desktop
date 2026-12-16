@@ -10,3 +10,5 @@ evidence:
   log_pattern: "订单创建后无 order created 日志 / 日志停在 stock 扣减"
 suggested_fix: "重试加上限(≤3)+指数退避；捕获具体异常"
 expected_path: "日志无异常但请求不返回 → 看 db.py 最近 commit → 发现 while True"
+replay_scope: "历史合成日志仅作症状；隔离insert_order并注入失败，观察3次重试后由回放观察器终止。无异常日志也可能受日志级别影响，不能只凭缺日志定根因。"
+reproduce: ".venv/bin/python -m experiments.check_fault_scenarios"

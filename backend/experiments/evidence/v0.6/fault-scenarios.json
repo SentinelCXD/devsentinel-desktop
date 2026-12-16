@@ -1,0 +1,176 @@
+{
+  "scope": "合成材料与隔离函数/配置回放；无HTTP、真实网络、模型请求或真实订单写入。DB仅内存种子；03由观察器终止，04仅解析配置。",
+  "scenario_count": 8,
+  "catalog_complete": true,
+  "passed": true,
+  "scenarios": [
+    {
+      "scenario": "01-pool-exhausted",
+      "fault_commit": "783f100",
+      "source": "src/db.py",
+      "source_sha256": "5e5749042147e3c29b0f94a0758c357541d4fd94ab055f10401c2e78b609d94b",
+      "observed": {
+        "occupied": 1,
+        "fault_limit": 1,
+        "parent_limit": 10,
+        "fault_acquired": false,
+        "control_acquired": true
+      },
+      "checks": {
+        "only_larger_pool_admits_waiter": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "02-zero-price-orders",
+      "fault_commit": "976fe85",
+      "source": "src/pricing.py",
+      "source_sha256": "11acf63bbbcae9c1338e87f87468dcf2fa4b0d14f8b34abe984dfc410c2f8596",
+      "observed": {
+        "fault_total": 0.0,
+        "parent_total": 7.92
+      },
+      "checks": {
+        "discount_change_zeroes_total": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "03-request-hang",
+      "fault_commit": "98e6bb8",
+      "source": "src/db.py",
+      "source_sha256": "7bbeecbf195ac9fb095dc49b3ff86e035f557e76f9be482febb4118c6cc6c488",
+      "observed": {
+        "observed_failures": 3,
+        "retry_warnings": 3,
+        "stopped_by_replay_guard": true
+      },
+      "checks": {
+        "unbounded_loop": true,
+        "exceptions_retried_without_backoff": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "04-silent-logs",
+      "fault_commit": "3ad531f",
+      "source": "src/server.py",
+      "source_sha256": "6d18756d6180db3110d698782d1466bb0ac76f394070102c622d1eea085d0710",
+      "observed": {
+        "fault_info_enabled": false,
+        "parent_info_enabled": true
+      },
+      "checks": {
+        "level_change_suppresses_info": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "05-false-out-of-stock",
+      "fault_commit": "1dd632f",
+      "source": "src/db.py",
+      "source_sha256": "0d71ee18391dbdd97963a413bf86568cbc621313a6e61b7dde5b116597bad254",
+      "observed": {
+        "fault": [
+          false,
+          false,
+          true
+        ],
+        "parent": [
+          true,
+          true,
+          false
+        ]
+      },
+      "checks": {
+        "stock_boundary_reversed": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "06-zero-price-fallback",
+      "fault_commit": "6006fe7",
+      "source": "src/pricing.py",
+      "source_sha256": "2e4e146156c9ecca0dc738e6f42c4503e3f5537badc2f811eb6cc1bf40dd49bb",
+      "observed": {
+        "none": 99.0,
+        "zero": 99.0,
+        "positive": 12.0
+      },
+      "checks": {
+        "zero_confused_with_missing": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "07-inventory-timeout",
+      "fault_commit": "7f5ea33",
+      "source": "src/inventory_client.py",
+      "source_sha256": "d2fc51272fb83c1bed2eda0ffe2cb8e310e7c678d1b6b7d304f69e3d2d65e733",
+      "observed": {
+        "response_ms": 200,
+        "fault_timeout_ms": 50.0,
+        "parent_timeout_ms": 500.0,
+        "fault": "timeout",
+        "control": 100,
+        "fast": 100
+      },
+      "checks": {
+        "only_timeout_budget_changed": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true,
+        "log_matches_actual_replay": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "08-stale-price-cache",
+      "fault_commit": "10ffdda",
+      "source": "src/cache.py",
+      "source_sha256": "e477949c22753e02c6470db1b51e59f77eb062d9252b611f580eb7a561be6cc7",
+      "observed": {
+        "fault_ttl_seconds": 30000.0,
+        "parent_ttl_seconds": 30.0,
+        "fault_at_60s": 99.0,
+        "parent_at_29s": 99.0,
+        "parent_at_30s": null,
+        "parent_at_60s": null
+      },
+      "checks": {
+        "ttl_unit_regression": true,
+        "required_metadata": true,
+        "source_evidence": true,
+        "current_source_contains_fault": true,
+        "synthetic_log_contains_observation": true,
+        "log_matches_actual_replay": true
+      },
+      "passed": true
+    }
+  ]
+}

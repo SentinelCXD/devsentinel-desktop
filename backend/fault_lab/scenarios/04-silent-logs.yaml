@@ -10,3 +10,5 @@ evidence:
   log_pattern: "日志体量骤降、INFO 全消失"
 suggested_fix: "恢复 INFO；分级用 log rotation 而不是降级"
 expected_path: "日志本身不可靠 → 必须查 git log 找最近变更 → 定位日志级别提交"
+replay_scope: "历史合成日志；只解析server.py日志配置，对比INFO是否被过滤；不导入或启动HTTP服务，不声称没有ERROR日志。"
+reproduce: ".venv/bin/python -m experiments.check_fault_scenarios"

@@ -10,3 +10,5 @@ evidence:
   log_pattern: "total=0.00"
 suggested_fix: "折扣恢复 0.8；加参数校验禁止 discount=0"
 expected_path: "日志发现 total=0.00 集中在 item=3 → 查 pricing.py → 定位 DISCOUNTS"
+replay_scope: "历史合成日志；隔离total_price，对比故障提交及父提交的商品3折扣，不执行HTTP下单。"
+reproduce: ".venv/bin/python -m experiments.check_fault_scenarios"

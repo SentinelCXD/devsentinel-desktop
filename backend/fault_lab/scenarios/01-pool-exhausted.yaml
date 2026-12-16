@@ -10,3 +10,5 @@ evidence:
   log_pattern: "acquire connection timeout"
 suggested_fix: "POOL_MAX 恢复为 10 并按并发量评估"
 expected_path: "grep 日志见 timeout → 查 db.py/最近 commit → 定位 POOL_MAX"
+replay_scope: "历史合成日志；隔离acquire并用固定时钟验证池上限，不把其他累计故障混入HTTP下单。"
+reproduce: ".venv/bin/python -m experiments.check_fault_scenarios"

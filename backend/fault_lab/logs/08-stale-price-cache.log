@@ -1,0 +1,4 @@
+synthetic replay_id=cache-old-price service=order-service item=1 event=cache_set at_seconds=1000 price=99.00 effective_ttl_seconds=30000 expires_at_seconds=31000
+synthetic replay_id=cache-old-price service=order-service item=1 event=cache_read at_seconds=1060 elapsed_seconds=60 result=hit price=99.00
+synthetic replay_id=cache-control service=order-service item=1 event=cache_read at_seconds=1060 elapsed_seconds=60 effective_ttl_seconds=30 result=miss only_change=TTL
+synthetic service=order-service event=replay_scope scope=cache_only http_request_executed=false

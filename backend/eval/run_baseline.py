@@ -85,14 +85,15 @@ def main() -> None:
 
 def build_report(run_dir: Path) -> None:
     """扫一遍运行目录，生成 report.md：每个场景一行，自动初判 + 诊断信号。"""
+    scenarios = sorted(SCENARIO_DIR.glob("*.yaml"))
     lines = [
         f"# 运行报告 {run_dir.name}\n",
         "判定 = 答案中是否出现该场景的 fault_commit（启发式初判，需人工复核）\n",
         "| 场景 | 判定 | 应命中 commit | 场景日志被读 | 步数 | 工具调用 | 耗时 |",
         "|---|---|---|---|---|---|---|",
     ]
-    hits = 0
-    for yaml_path in sorted(SCENARIO_DIR.glob("*.yaml")):
+    hits = evaluated = 0
+    for yaml_path in scenarios:
         stem = yaml_path.stem
         answer_path = run_dir / f"{stem}.answer.md"
         jsonl_path = run_dir / f"{stem}.jsonl"
@@ -110,10 +111,12 @@ def build_report(run_dir: Path) -> None:
             (s for s in json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
              if s["scenario"] == stem), {})
 
-        commit = read_field(yaml_path, "fault_commit").split()[0].strip("()")
+        commit_parts = read_field(yaml_path, "fault_commit").split()
+        commit = commit_parts[0].strip("()") if commit_parts else ""
         log_file = Path(read_field(yaml_path, "log_file")).name
 
-        hit = commit in answer
+        hit = bool(commit) and commit in answer
+        evaluated += 1
         hits += hit
         log_read = log_file in results_text
         lines.append(
@@ -121,7 +124,7 @@ def build_report(run_dir: Path) -> None:
             f"{'✅' if log_read else '⚠️ 未读'} | {summary.get('steps','')} | "
             f"{summary.get('tool_calls','')} | {summary.get('seconds','')}s |"
         )
-    lines += ["", f"自动初判命中率: {hits}/5", ""]
+    lines += ["", f"自动初判命中率: {hits}/{len(scenarios)}（已有结果 {evaluated}/{len(scenarios)}；无数据不算命中）", ""]
     (run_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
 

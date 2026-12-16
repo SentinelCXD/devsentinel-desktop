@@ -1,0 +1,4 @@
+synthetic replay_id=inventory-200 service=order-service scope=isolated_inventory_client response_ms=200 timeout_ms=50 result=timeout error=inventory_request_timeout
+synthetic replay_id=inventory-200-control service=order-service response_ms=200 timeout_ms=500 result=success stock=100 only_change=timeout_budget
+synthetic replay_id=inventory-fast service=order-service response_ms=10 timeout_ms=50 result=success stock=100
+synthetic service=order-service event=replay_scope network_executed=false pool_acquire_executed=false http_request_executed=false
