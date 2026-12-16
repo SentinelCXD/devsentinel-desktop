@@ -1,0 +1,42 @@
+{
+  "aggregate": [
+    {
+      "engine": "single",
+      "runs": 3,
+      "candidate_label_matches": 3,
+      "sdk_requests": 9,
+      "total_tokens": 9516,
+      "median_tokens": 3161,
+      "median_seconds": 2.89647154100021,
+      "tool_body_executions": [
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "engine": "subgraph",
+      "runs": 3,
+      "candidate_label_matches": 3,
+      "sdk_requests": 9,
+      "total_tokens": 9746,
+      "median_tokens": 3229,
+      "median_seconds": 3.875644542000373,
+      "tool_body_executions": [
+        2,
+        2,
+        2
+      ]
+    }
+  ],
+  "review": {
+    "candidate_label_check": "6/6；只检查候选根因及状态标签，不代表完整回答准确率",
+    "quote_check": "6/6逐字引文均来自实际工具结果",
+    "reviewer": "AI源码与原始回答核对；人工发布review待完成",
+    "limits": [
+      "一个合成故障，每路径3次，不推断稳定准确率或性能规律。",
+      "报告中已有日志字段与仍待核验的生效配置/采集语义应区分，缺口措辞仍需人工复核。",
+      "子调查一次并列请求两项工具，实际每轮为2次子请求+1次父报告，不把脚本测试中的4次请求当作实测调用数。"
+    ]
+  }
+}

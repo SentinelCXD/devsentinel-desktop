@@ -1,0 +1,59 @@
+{
+  "scope": "首次沙箱连接失败，未知用量单列，未补为0；成功对照另见summary.json",
+  "attempts": [
+    {
+      "run": "2-single",
+      "sdk_attempts": 1,
+      "sdk_errors": [
+        "APIConnectionError"
+      ],
+      "total_tokens": null,
+      "usage_complete": false
+    },
+    {
+      "run": "1-subgraph",
+      "sdk_attempts": 1,
+      "sdk_errors": [
+        "APIConnectionError"
+      ],
+      "total_tokens": null,
+      "usage_complete": false
+    },
+    {
+      "run": "3-single",
+      "sdk_attempts": 1,
+      "sdk_errors": [
+        "APIConnectionError"
+      ],
+      "total_tokens": null,
+      "usage_complete": false
+    },
+    {
+      "run": "3-subgraph",
+      "sdk_attempts": 1,
+      "sdk_errors": [
+        "APIConnectionError"
+      ],
+      "total_tokens": null,
+      "usage_complete": false
+    },
+    {
+      "run": "2-subgraph",
+      "sdk_attempts": 1,
+      "sdk_errors": [
+        "APIConnectionError"
+      ],
+      "total_tokens": null,
+      "usage_complete": false
+    },
+    {
+      "run": "1-single",
+      "sdk_attempts": 1,
+      "sdk_errors": [
+        "APIConnectionError"
+      ],
+      "total_tokens": null,
+      "usage_complete": false
+    }
+  ]
+}

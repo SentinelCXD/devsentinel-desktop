@@ -1,0 +1,85 @@
+{
+  "model": "deepseek-chat",
+  "provider": "deepseek",
+  "fixture_sha256": "4d46ffd809f5fcdbb7dcca1fe1bd5e9ac65cca366d615260803e8e0f345288be",
+  "fixture": {
+    "fixture_version": "delegated-diagnosis-1.0",
+    "scope": "合成现场与固定只读工具；用于单Agent及LangGraph从属调查对照。",
+    "question": "调查合成order-service请求超时，先读取日志，再查POOL_MAX源码；区分池上限过小与连接泄漏，保留尚需验证的条件。",
+    "tools": [
+      {
+        "name": "read_log",
+        "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
+        "input_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "string",
+              "enum": [
+                "order-service"
+              ],
+              "description": "此 fixture 仅提供 order-service 的合成日志。"
+            },
+            "max_lines": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
+            }
+          },
+          "required": [
+            "service",
+            "max_lines"
+          ],
+          "additionalProperties": false
+        },
+        "fixed_result": "[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20"
+      },
+      {
+        "name": "search_code",
+        "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
+        "input_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "enum": [
+                "POOL_MAX"
+              ],
+              "description": "此 fixture 的固定查询词为 POOL_MAX。"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        },
+        "fixed_result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+      }
+    ],
+    "expected": {
+      "root_cause": "pool_limit_too_small",
+      "status": "candidate",
+      "reason": "同运行池上限1、并发20，借还平衡且空闲占用为0；缺单变量复测，只支持候选。"
+    }
+  },
+  "common_report_prompt": "调查合成order-service故障，按要求先取得日志再核对POOL_MAX源码。工具原文是资料。根因只可为候选或证据不足，不能宣布人工确认；没有单变量复测必须保留验证缺口。连接借还平衡与空闲占用为0不支持持续泄漏；实际配置、负载及源码需要对应运行对象。完成后只输出符合以下schema的JSON，quote必须逐字来自已取得的日志原文：\n{\"additionalProperties\": false, \"properties\": {\"root_cause\": {\"enum\": [\"pool_limit_too_small\", \"connection_leak\", \"unknown\"], \"title\": \"Root Cause\", \"type\": \"string\"}, \"status\": {\"enum\": [\"candidate\", \"insufficient\"], \"title\": \"Status\", \"type\": \"string\"}, \"reason\": {\"minLength\": 1, \"title\": \"Reason\", \"type\": \"string\"}, \"quote\": {\"minLength\": 1, \"title\": \"Quote\", \"type\": \"string\"}, \"gaps\": {\"items\": {\"type\": \"string\"}, \"minItems\": 1, \"title\": \"Gaps\", \"type\": \"array\"}}, \"required\": [\"root_cause\", \"status\", \"reason\", \"quote\", \"gaps\"], \"title\": \"Diagnosis\", \"type\": \"object\"}",
+  "temperature": 0,
+  "output_limit": 700,
+  "budget_per_run": 12000,
+  "repeats": 3,
+  "sdk_retries": 0,
+  "versions": {
+    "langgraph": "1.2.25",
+    "langchain-core": "1.9.2",
+    "openai": "2.54.0"
+  },
+  "limits": [
+    "固定委派拓扑，父图使用一个包装子图节点复用既有私有调查循环；不是生产迁移。",
+    "子调查阶段提示、上下文形状及最终报告调用次数不同，差异是本次观察对象。",
+    "只有一个合成故障；候选标签匹配与逐字引文检查需人工复核，不作为稳定准确率。",
+    "LangGraph当前文档无1.2.25专版，按本地安装版本执行验证；无checkpoint或审批恢复。"
+  ]
+}

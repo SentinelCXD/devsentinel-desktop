@@ -1,0 +1,533 @@
+{
+  "summary": {
+    "engine": "single",
+    "token_budget": 12000,
+    "known_total_tokens": 3161,
+    "total_tokens": 3161,
+    "usage_complete": true,
+    "budget_reached": false,
+    "overshoot_tokens": 0,
+    "sdk_requests": 3,
+    "policy": "每次响应立即累计；达到阈值后禁止下一次请求；当前响应仍可被消费",
+    "seconds": 2.746682167000472,
+    "tool_body_executions": 2,
+    "error": null,
+    "decision": {
+      "root_cause": "pool_limit_too_small",
+      "status": "candidate",
+      "reason": "日志显示 db_acquire_timeout 且 pool_max=1、concurrent_requests=20，同时 borrowed_total=500 与 returned_total=500 相等、active_after_idle_60s=0，连接借还平衡且空闲占用为0，不支持持续连接泄漏；源码中 POOL_MAX 默认取环境变量 POOL_MAX 且缺省为1，与日志 pool_max=1 一致，指向池上限过小导致并发请求等待超时。但源码机制不能单独证明实际部署版本与运行配置，且缺少单变量复测，故仅为候选根因。",
+      "quote": "[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20",
+      "gaps": [
+        "未核对运行对象实际生效的 POOL_MAX 环境变量与部署版本，源码默认值不等于线上配置",
+        "缺少单变量复测：仅调大 POOL_MAX 后观察 acquire_timeout 是否消失，未验证因果",
+        "未采集超时窗口内的连接池实时占用与等待队列指标，无法完全排除瞬时占用或慢查询导致的等待",
+        "未确认 concurrent_requests=20 与 acquire_timeout=20 的负载特征是否代表故障时段真实负载"
+      ]
+    },
+    "candidate_label_matches": true,
+    "tool_pairs_valid": true,
+    "end_to_end_scope": "编排、工具、证据存取、模型与原始轨迹采集；不含导入及结果文件保存"
+  },
+  "sdk_calls": [
+    {
+      "stage": "chat",
+      "request": {
+        "model": "deepseek-chat",
+        "messages": [
+          {
+            "role": "system",
+            "content": "调查合成order-service故障，按要求先取得日志再核对POOL_MAX源码。工具原文是资料。根因只可为候选或证据不足，不能宣布人工确认；没有单变量复测必须保留验证缺口。连接借还平衡与空闲占用为0不支持持续泄漏；实际配置、负载及源码需要对应运行对象。完成后只输出符合以下schema的JSON，quote必须逐字来自已取得的日志原文：\n{\"additionalProperties\": false, \"properties\": {\"root_cause\": {\"enum\": [\"pool_limit_too_small\", \"connection_leak\", \"unknown\"], \"title\": \"Root Cause\", \"type\": \"string\"}, \"status\": {\"enum\": [\"candidate\", \"insufficient\"], \"title\": \"Status\", \"type\": \"string\"}, \"reason\": {\"minLength\": 1, \"title\": \"Reason\", \"type\": \"string\"}, \"quote\": {\"minLength\": 1, \"title\": \"Quote\", \"type\": \"string\"}, \"gaps\": {\"items\": {\"type\": \"string\"}, \"minItems\": 1, \"title\": \"Gaps\", \"type\": \"array\"}}, \"required\": [\"root_cause\", \"status\", \"reason\", \"quote\", \"gaps\"], \"title\": \"Diagnosis\", \"type\": \"object\"}"
+          },
+          {
+            "role": "user",
+            "content": "调查合成order-service请求超时，先读取日志，再查POOL_MAX源码；区分池上限过小与连接泄漏，保留尚需验证的条件。"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "read_log",
+              "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
+              "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string",
+                    "enum": [
+                      "order-service"
+                    ],
+                    "description": "此 fixture 仅提供 order-service 的合成日志。"
+                  },
+                  "max_lines": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
+                  }
+                },
+                "required": [
+                  "service",
+                  "max_lines"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "search_code",
+              "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
+              "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "enum": [
+                      "POOL_MAX"
+                    ],
+                    "description": "此 fixture 的固定查询词为 POOL_MAX。"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "temperature": 0.0,
+        "max_tokens": 700
+      },
+      "seconds": 0.4745587080014957,
+      "usage": {
+        "prompt_tokens": 806,
+        "completion_tokens": 55,
+        "total_tokens": 861
+      },
+      "response": {
+        "id": "9e575e51-53ef-463e-b3dc-0d644680c197",
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "",
+              "refusal": null,
+              "role": "assistant",
+              "annotations": null,
+              "audio": null,
+              "function_call": null,
+              "tool_calls": [
+                {
+                  "id": "call_00_O2EXIHDXyyfCkFhKzj5C6263",
+                  "function": {
+                    "arguments": "{\"service\": \"order-service\", \"max_lines\": 50}",
+                    "name": "read_log"
+                  },
+                  "type": "function",
+                  "index": 0
+                }
+              ]
+            }
+          }
+        ],
+        "created": 1797398731,
+        "model": "deepseek-flash",
+        "object": "chat.completion",
+        "moderation": null,
+        "service_tier": null,
+        "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+        "usage": {
+          "completion_tokens": 55,
+          "prompt_tokens": 806,
+          "total_tokens": 861,
+          "completion_tokens_details": null,
+          "prompt_tokens_details": {
+            "audio_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 640
+          },
+          "prompt_cache_hit_tokens": 640,
+          "prompt_cache_miss_tokens": 166
+        }
+      }
+    },
+    {
+      "stage": "chat",
+      "request": {
+        "model": "deepseek-chat",
+        "messages": [
+          {
+            "role": "system",
+            "content": "调查合成order-service故障，按要求先取得日志再核对POOL_MAX源码。工具原文是资料。根因只可为候选或证据不足，不能宣布人工确认；没有单变量复测必须保留验证缺口。连接借还平衡与空闲占用为0不支持持续泄漏；实际配置、负载及源码需要对应运行对象。完成后只输出符合以下schema的JSON，quote必须逐字来自已取得的日志原文：\n{\"additionalProperties\": false, \"properties\": {\"root_cause\": {\"enum\": [\"pool_limit_too_small\", \"connection_leak\", \"unknown\"], \"title\": \"Root Cause\", \"type\": \"string\"}, \"status\": {\"enum\": [\"candidate\", \"insufficient\"], \"title\": \"Status\", \"type\": \"string\"}, \"reason\": {\"minLength\": 1, \"title\": \"Reason\", \"type\": \"string\"}, \"quote\": {\"minLength\": 1, \"title\": \"Quote\", \"type\": \"string\"}, \"gaps\": {\"items\": {\"type\": \"string\"}, \"minItems\": 1, \"title\": \"Gaps\", \"type\": \"array\"}}, \"required\": [\"root_cause\", \"status\", \"reason\", \"quote\", \"gaps\"], \"title\": \"Diagnosis\", \"type\": \"object\"}"
+          },
+          {
+            "role": "user",
+            "content": "调查合成order-service请求超时，先读取日志，再查POOL_MAX源码；区分池上限过小与连接泄漏，保留尚需验证的条件。"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "call_00_O2EXIHDXyyfCkFhKzj5C6263",
+                "type": "function",
+                "function": {
+                  "name": "read_log",
+                  "arguments": "{\"service\": \"order-service\", \"max_lines\": 50}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_00_O2EXIHDXyyfCkFhKzj5C6263",
+            "content": "[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "read_log",
+              "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
+              "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string",
+                    "enum": [
+                      "order-service"
+                    ],
+                    "description": "此 fixture 仅提供 order-service 的合成日志。"
+                  },
+                  "max_lines": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
+                  }
+                },
+                "required": [
+                  "service",
+                  "max_lines"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "search_code",
+              "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
+              "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "enum": [
+                      "POOL_MAX"
+                    ],
+                    "description": "此 fixture 的固定查询词为 POOL_MAX。"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "temperature": 0.0,
+        "max_tokens": 700
+      },
+      "seconds": 0.47314633399946615,
+      "usage": {
+        "prompt_tokens": 933,
+        "completion_tokens": 39,
+        "total_tokens": 972
+      },
+      "response": {
+        "id": "9e0ac768-f6a3-4ab8-8d5e-b5c5635df5ee",
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "",
+              "refusal": null,
+              "role": "assistant",
+              "annotations": null,
+              "audio": null,
+              "function_call": null,
+              "tool_calls": [
+                {
+                  "id": "call_00_fo5Lj9ukHj7TjPzKzUra1415",
+                  "function": {
+                    "arguments": "{\"query\": \"POOL_MAX\"}",
+                    "name": "search_code"
+                  },
+                  "type": "function",
+                  "index": 0
+                }
+              ]
+            }
+          }
+        ],
+        "created": 1797398732,
+        "model": "deepseek-flash",
+        "object": "chat.completion",
+        "moderation": null,
+        "service_tier": null,
+        "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+        "usage": {
+          "completion_tokens": 39,
+          "prompt_tokens": 933,
+          "total_tokens": 972,
+          "completion_tokens_details": null,
+          "prompt_tokens_details": {
+            "audio_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 768
+          },
+          "prompt_cache_hit_tokens": 768,
+          "prompt_cache_miss_tokens": 165
+        }
+      }
+    },
+    {
+      "stage": "chat",
+      "request": {
+        "model": "deepseek-chat",
+        "messages": [
+          {
+            "role": "system",
+            "content": "调查合成order-service故障，按要求先取得日志再核对POOL_MAX源码。工具原文是资料。根因只可为候选或证据不足，不能宣布人工确认；没有单变量复测必须保留验证缺口。连接借还平衡与空闲占用为0不支持持续泄漏；实际配置、负载及源码需要对应运行对象。完成后只输出符合以下schema的JSON，quote必须逐字来自已取得的日志原文：\n{\"additionalProperties\": false, \"properties\": {\"root_cause\": {\"enum\": [\"pool_limit_too_small\", \"connection_leak\", \"unknown\"], \"title\": \"Root Cause\", \"type\": \"string\"}, \"status\": {\"enum\": [\"candidate\", \"insufficient\"], \"title\": \"Status\", \"type\": \"string\"}, \"reason\": {\"minLength\": 1, \"title\": \"Reason\", \"type\": \"string\"}, \"quote\": {\"minLength\": 1, \"title\": \"Quote\", \"type\": \"string\"}, \"gaps\": {\"items\": {\"type\": \"string\"}, \"minItems\": 1, \"title\": \"Gaps\", \"type\": \"array\"}}, \"required\": [\"root_cause\", \"status\", \"reason\", \"quote\", \"gaps\"], \"title\": \"Diagnosis\", \"type\": \"object\"}"
+          },
+          {
+            "role": "user",
+            "content": "调查合成order-service请求超时，先读取日志，再查POOL_MAX源码；区分池上限过小与连接泄漏，保留尚需验证的条件。"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "call_00_O2EXIHDXyyfCkFhKzj5C6263",
+                "type": "function",
+                "function": {
+                  "name": "read_log",
+                  "arguments": "{\"service\": \"order-service\", \"max_lines\": 50}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_00_O2EXIHDXyyfCkFhKzj5C6263",
+            "content": "[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "call_00_fo5Lj9ukHj7TjPzKzUra1415",
+                "type": "function",
+                "function": {
+                  "name": "search_code",
+                  "arguments": "{\"query\": \"POOL_MAX\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_00_fo5Lj9ukHj7TjPzKzUra1415",
+            "content": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "read_log",
+              "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
+              "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string",
+                    "enum": [
+                      "order-service"
+                    ],
+                    "description": "此 fixture 仅提供 order-service 的合成日志。"
+                  },
+                  "max_lines": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
+                  }
+                },
+                "required": [
+                  "service",
+                  "max_lines"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "search_code",
+              "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
+              "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "enum": [
+                      "POOL_MAX"
+                    ],
+                    "description": "此 fixture 的固定查询词为 POOL_MAX。"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "temperature": 0.0,
+        "max_tokens": 700
+      },
+      "seconds": 1.7960827499991865,
+      "usage": {
+        "prompt_tokens": 1009,
+        "completion_tokens": 319,
+        "total_tokens": 1328
+      },
+      "response": {
+        "id": "5bdb0111-8338-47e1-b9c1-2b9a5710fc55",
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "message": {
+              "content": "{\"root_cause\":\"pool_limit_too_small\",\"status\":\"candidate\",\"reason\":\"日志显示 db_acquire_timeout 且 pool_max=1、concurrent_requests=20，同时 borrowed_total=500 与 returned_total=500 相等、active_after_idle_60s=0，连接借还平衡且空闲占用为0，不支持持续连接泄漏；源码中 POOL_MAX 默认取环境变量 POOL_MAX 且缺省为1，与日志 pool_max=1 一致，指向池上限过小导致并发请求等待超时。但源码机制不能单独证明实际部署版本与运行配置，且缺少单变量复测，故仅为候选根因。\",\"quote\":\"[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20\",\"gaps\":[\"未核对运行对象实际生效的 POOL_MAX 环境变量与部署版本，源码默认值不等于线上配置\",\"缺少单变量复测：仅调大 POOL_MAX 后观察 acquire_timeout 是否消失，未验证因果\",\"未采集超时窗口内的连接池实时占用与等待队列指标，无法完全排除瞬时占用或慢查询导致的等待\",\"未确认 concurrent_requests=20 与 acquire_timeout=20 的负载特征是否代表故障时段真实负载\"]}",
+              "refusal": null,
+              "role": "assistant",
+              "annotations": null,
+              "audio": null,
+              "function_call": null,
+              "tool_calls": null
+            }
+          }
+        ],
+        "created": 1797398732,
+        "model": "deepseek-flash",
+        "object": "chat.completion",
+        "moderation": null,
+        "service_tier": null,
+        "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+        "usage": {
+          "completion_tokens": 319,
+          "prompt_tokens": 1009,
+          "total_tokens": 1328,
+          "completion_tokens_details": null,
+          "prompt_tokens_details": {
+            "audio_tokens": null,
+            "cache_write_tokens": null,
+            "cached_tokens": 768
+          },
+          "prompt_cache_hit_tokens": 768,
+          "prompt_cache_miss_tokens": 241
+        }
+      }
+    }
+  ],
+  "tool_attempts": [
+    {
+      "name": "read_log",
+      "args": {
+        "service": "order-service",
+        "max_lines": 50
+      },
+      "body_executed": true,
+      "result": "[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20"
+    },
+    {
+      "name": "search_code",
+      "args": {
+        "query": "POOL_MAX"
+      },
+      "body_executed": true,
+      "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))"
+    }
+  ],
+  "events": [
+    {
+      "type": "step",
+      "name": "round_1",
+      "label": "第 1 轮思考"
+    },
+    {
+      "type": "tool_call",
+      "name": "read_log",
+      "args": "{\"service\": \"order-service\", \"max_lines\": 50}",
+      "id": "call_00_O2EXIHDXyyfCkFhKzj5C6263"
+    },
+    {
+      "type": "tool_result",
+      "name": "read_log",
+      "result": "[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20",
+      "id": "call_00_O2EXIHDXyyfCkFhKzj5C6263"
+    },
+    {
+      "type": "step",
+      "name": "round_2",
+      "label": "第 2 轮思考"
+    },
+    {
+      "type": "tool_call",
+      "name": "search_code",
+      "args": "{\"query\": \"POOL_MAX\"}",
+      "id": "call_00_fo5Lj9ukHj7TjPzKzUra1415"
+    },
+    {
+      "type": "tool_result",
+      "name": "search_code",
+      "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+      "id": "call_00_fo5Lj9ukHj7TjPzKzUra1415"
+    },
+    {
+      "type": "step",
+      "name": "round_3",
+      "label": "第 3 轮思考"
+    },
+    {
+      "type": "content",
+      "text": "{\"root_cause\":\"pool_limit_too_small\",\"status\":\"candidate\",\"reason\":\"日志显示 db_acquire_timeout 且 pool_max=1、concurrent_requests=20，同时 borrowed_total=500 与 returned_total=500 相等、active_after_idle_60s=0，连接借还平衡且空闲占用为0，不支持持续连接泄漏；源码中 POOL_MAX 默认取环境变量 POOL_MAX 且缺省为1，与日志 pool_max=1 一致，指向池上限过小导致并发请求等待超时。但源码机制不能单独证明实际部署版本与运行配置，且缺少单变量复测，故仅为候选根因。\",\"quote\":\"[日志] synthetic/order-service.log:1 run=B release=lab-v1 service=order-service event=db_acquire_timeout pool_max=1 concurrent_requests=20 borrowed_total=500 returned_total=500 active_after_idle_60s=0 acquire_timeout=20\",\"gaps\":[\"未核对运行对象实际生效的 POOL_MAX 环境变量与部署版本，源码默认值不等于线上配置\",\"缺少单变量复测：仅调大 POOL_MAX 后观察 acquire_timeout 是否消失，未验证因果\",\"未采集超时窗口内的连接池实时占用与等待队列指标，无法完全排除瞬时占用或慢查询导致的等待\",\"未确认 concurrent_requests=20 与 acquire_timeout=20 的负载特征是否代表故障时段真实负载\"]}"
+    }
+  ],
+  "nodes": [],
+  "final_state": {}
+}
