@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-16",
+  "scope": "published dsh package preinstallation and Web UI boot only",
+  "runtime": {
+    "version": "24.24.0",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "pnpm": "12.11.2",
+  "dsh": "0.3.0-rc.2",
+  "node_engine": "^24.22.3 || >=26.13.1",
+  "lockfile_sha256": "1626f14ed90aed5246e27d48c5e04538323831401fab549bfde5f26c862be99e",
+  "fixture_sha256": "66c787c55a5c2af451af8691f6f9f8c265d02319c8da285583c87cec7604c77c",
+  "default_workspace": "workspace/deepseek-harness/default-workspace",
+  "checks": {
+    "frozen_offline_install": true,
+    "cli_version_matches": true,
+    "web_shell_rendered": true,
+    "default_workspace_isolated": true,
+    "fixture_matches": true,
+    "observed_http_requests": 53,
+    "observed_http_statuses": [
+      200
+    ],
+    "final_console_errors_or_warnings": 0,
+    "model_tasks_submitted": 0,
+    "provider_credentials_added": false
+  },
+  "known_limits": [
+    "Account and model login/configuration were not completed; no agent task was run.",
+    "An optional account login opened an external sign-in page; no credentials were entered. Cancellation initially logged a cross-origin navigation warning; after reload the recorded console was clean. Test pages were closed.",
+    "The published dependency tree has @opentelemetry/api 1.10.0 while several OTel 2.11.0 packages require <1.10.0; the warning remains recorded, without dependency overrides.",
+    "The first UI probe registered the system Documents default workspace. It was preserved; a fresh lab home plus documentsDirectory overlay verified the final isolated workspace.",
+    "Preview-dialog text still mentions 0.2; actual installed package and CLI both report 0.3.0-rc.2."
+  ],
+  "first_probe_system_workspace": {
+    "exists": true,
+    "entry_count": 0,
+    "action": "preserved"
+  },
+  "service_after_verification": "stopped",
+  "sources": [
+    "https://github.com/deepseek-ai/deepseek-harness/blob/master/README.md",
+    "https://registry.npmjs.org/@deepseek-ai%2Fdsh/latest",
+    "https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/api/workspace-controller/README.md",
+    "https://pnpm.io/settings/build"
+  ]
+}

@@ -4,6 +4,7 @@ v0.6新增的八场景隔离验证、Git历史恢复与范围说明见[靶场说
 本轮版本状态见[v0.6验收记录](../../docs/V0_6_ACCEPTANCE.md)。
 父子图私有状态、原文回查与真实模型小样本见[子图对照](SUBGRAPH_V0_6.md)，
 完整/缺证据工单及批准/拒绝阶段复验见[共享Reporter实验](ticket_reporter_lab/README.md)。
+后续Harness环境预装、锁定版本、Web启动与默认工作区边界见[独立实验目录](harness_lab/README.md)。
 
 手写循环与图版的分工、契约轨迹及跨进程恢复证据见
 [v0.5 选型记录](SELECTION_V0_5.md)。记录注明实测范围与生产恢复能力的边界。

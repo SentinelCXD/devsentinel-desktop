@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-16",
+  "scope": "Environment preinstallation acceptance for the 2026-12-18 experiment",
+  "node": "v24.24.0",
+  "pnpm": "12.11.2",
+  "dsh": "0.3.0-rc.2",
+  "package_version_pinned": true,
+  "lockfile_sha256": "1626f14ed90aed5246e27d48c5e04538323831401fab549bfde5f26c862be99e",
+  "frozen_offline_install": "passed",
+  "launcher_syntax_check": "passed",
+  "web_url": "http://127.0.0.1:13080/",
+  "unauthenticated_http_probe": {
+    "status": 401,
+    "interpretation": "Host requires browser login; probe has no session cookie"
+  },
+  "web_ui_boot": "verified in prior browser startup evidence and supplied login screenshot",
+  "service_state": "running; retained after verification",
+  "default_workspace": "workspace/deepseek-harness/default-workspace",
+  "shared_fixture_matches": true,
+  "account_login": {
+    "state": "confirmed",
+    "source": "user confirmation and supplied screenshot in this session",
+    "visible_model": "DeepSeek-V4.1-Flash",
+    "visible_reasoning_level": "High",
+    "live_model_request_verified": false
+  },
+  "tasks_submitted_by_preinstallation_workflow": 0,
+  "remaining_experiment_scope": [
+    "real model response",
+    "custom read-only plugin",
+    "tool call and result traces"
+  ],
+  "upstream_peer_warning": "@opentelemetry/api 1.10.0 outside several installed OTel packages declared <1.10.0 range; preserved without override",
+  "historical_prelogin_evidence": "environment.json"
+}
