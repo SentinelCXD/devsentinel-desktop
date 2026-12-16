@@ -35,7 +35,7 @@ export default function InvestigationActionDialog({ action, title, onCancel, onC
       onKeyDown={(event) => {
         if (event.key === 'Escape') event.stopPropagation();
       }}
-      className="m-auto w-96 max-w-[calc(100%-2rem)] rounded-xl border border-line-strong bg-surface p-4 text-body shadow-xl backdrop:bg-surface"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-96 max-w-[calc(100%-2rem)] overflow-y-auto rounded-xl border border-line-strong bg-surface p-4 text-body shadow-xl backdrop:bg-scrim"
     >
       <form
         onSubmit={(event) => {
