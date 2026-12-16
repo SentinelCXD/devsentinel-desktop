@@ -1,0 +1,117 @@
+import { useEffect, useRef, useState } from 'react';
+import { knowledgeRequest, type HistoricalCase, type Knowledge } from '../knowledge';
+import MemoryForm from './MemoryForm';
+
+export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports }: {
+  apiUrl: string; investigationId: string; runId: string; question: string; busy: boolean;
+  onBudgetReports?: (investigationId: string, reports: Record<string, string>) => void;
+}) {
+  const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
+  const [cases, setCases] = useState<HistoricalCase[]>([]);
+  const [editing, setEditing] = useState<HistoricalCase | null>(null);
+  const [editorKnowledge, setEditorKnowledge] = useState<Knowledge | null>(null);
+  const editorRequest = useRef<AbortController | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    if (busy) return;
+    const controller = new AbortController();
+    Promise.all([
+      knowledgeRequest<Knowledge>(`${apiUrl}/investigations/${investigationId}/knowledge`, { signal: controller.signal }),
+      knowledgeRequest<{ cases: HistoricalCase[] }>(`${apiUrl}/memory`, { signal: controller.signal }),
+    ]).then(([state, memories]) => {
+      if (controller.signal.aborted) return;
+      setKnowledge(state);
+      setCases(memories.cases);
+      setError('');
+      const reports = state.budget_reports ?? (state.budget_report && state.usage.at(-1)?.run_id === runId
+        ? { [runId]: state.budget_report } : {});
+      if (Object.keys(reports).length > 0) onBudgetReports?.(investigationId, reports);
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '资料暂时无法读取。');
+    });
+    return () => { controller.abort(); editorRequest.current?.abort(); };
+  }, [apiUrl, investigationId, runId, busy, refresh, onBudgetReports]);
+
+  const editCase = async (row: HistoricalCase) => {
+    editorRequest.current?.abort();
+    const controller = new AbortController();
+    editorRequest.current = controller;
+    setEditing(row);
+    setEditorKnowledge(null);
+    setNotice('');
+    try {
+      const source = await knowledgeRequest<Knowledge>(`${apiUrl}/investigations/${row.investigation_id}/knowledge`, { signal: controller.signal });
+      if (!controller.signal.aborted) setEditorKnowledge(source);
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '来源调查无法读取。');
+    }
+  };
+  const current = editing ? editorKnowledge?.case ?? editing : knowledge?.case ?? null;
+  const evidence = (editing ? editorKnowledge?.evidence : knowledge?.evidence) ?? [];
+  const revisions = (editing ? editorKnowledge?.revisions : knowledge?.revisions) ?? [];
+  const confirmationRun = editing ? editorKnowledge?.usage.at(-1)?.run_id ?? editing.confirmation_run_id ?? runId : runId;
+  const usage = knowledge?.usage ?? [];
+  const knownTokens = usage.reduce((sum, row) => sum + row.known_total_tokens, 0);
+  const calls = usage.reduce((sum, row) => sum + row.sdk_requests, 0);
+  const unknown = usage.some((row) => row.total_tokens === null);
+
+  return (
+    <details className="rounded-xl border border-line bg-surface px-4 py-3 text-sm">
+      <summary className="cursor-pointer font-medium text-foreground">证据与历史案例</summary>
+      <div className="mt-4 space-y-4">
+        {notice && <p role="status" className="text-xs text-body">{notice}</p>}
+        {busy && <p role="status" className="text-xs text-muted">调查进行中，结束后可核对证据和确认根因。</p>}
+        {error && <div role="alert" className="text-xs text-body">{error}
+          <button type="button" onClick={() => setRefresh((value) => value + 1)} className="ml-2 underline">重新读取</button>
+        </div>}
+        {!knowledge && !error && !busy && <p role="status" className="text-xs text-muted">正在读取调查资料…</p>}
+        {knowledge && <>
+          <p className="text-xs leading-5 text-muted">本调查模型调用 {calls} 次 · {unknown ? `总用量未知，已知 ${knownTokens} token` : `${knownTokens} token`}（含子调查与归档复核）</p>
+          {knowledge.budget_report && !onBudgetReports && <section aria-label="预算停止后的阶段性报告" className="rounded-lg border border-line bg-canvas p-3">
+            <h3 className="font-medium text-foreground">已有证据的阶段性报告</h3>
+            <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-6 text-body">{knowledge.budget_report}</p>
+          </section>}
+          <section aria-label="本次现场证据" className="space-y-2">
+            <h3 className="font-medium text-foreground">本次现场证据 · {knowledge.evidence.length}</h3>
+            {knowledge.evidence.length === 0 && <p className="text-xs text-muted">尚无可归档的工具证据。</p>}
+            {knowledge.evidence.map((row) => <details key={row.evidence_id} className="rounded-lg border border-line px-3 py-2 text-xs">
+              <summary className="cursor-pointer break-words text-body">{row.evidence_id} · {row.source}</summary>
+              <pre className="mt-2 whitespace-pre-wrap break-words font-mono leading-5 text-muted">{row.observation}</pre>
+            </details>)}
+          </section>
+          {editing && <button type="button" onClick={() => { editorRequest.current?.abort(); setEditing(null); }} className="text-xs text-muted underline">返回当前调查的案例</button>}
+          {editing && !editorKnowledge && <p role="status" className="text-xs text-muted">正在读取案例来源与修订记录…</p>}
+          {!busy && (editing ? editorKnowledge !== null : knowledge.usage.length > 0) && <>
+            <MemoryForm key={`${current?.case_id ?? investigationId}:${current?.revision ?? 0}`}
+              apiUrl={apiUrl} investigationId={investigationId} runId={confirmationRun} symptom={question}
+              current={current} evidence={evidence}
+              onSaved={(message) => { setNotice(message); setEditing(null); setRefresh((value) => value + 1); }} />
+          </>}
+          {revisions.length > 0 && <details className="text-xs text-muted">
+            <summary className="cursor-pointer">当前案例的修订记录 · {revisions.length}</summary>
+            <ol className="mt-2 space-y-2">{revisions.map((row) => <li key={row.revision}>
+              第 {row.revision} 版 · {row.status === 'active' ? '有效' : '撤回'} · {row.retracted_by ?? row.confirmed_by}
+              <p className="mt-1 whitespace-pre-wrap">{row.reason}：{row.root_cause}</p>
+            </li>)}</ol>
+          </details>}
+        </>}
+        <section aria-label="历史案例列表" className="space-y-2 border-t border-line pt-3">
+          <h3 className="font-medium text-foreground">本机历史案例 · {cases.length}</h3>
+          <p className="text-xs leading-5 text-muted">有效案例会作为相关调查的历史参考；每次故障仍需核对现场证据。</p>
+          {cases.length === 0 && <p className="text-xs text-muted">尚未确认保存历史案例。</p>}
+          {cases.map((row) => <div key={row.case_id} className="rounded-lg border border-line px-3 py-2 text-xs">
+            <p className="font-medium text-body">{row.service} · {row.symptom}</p>
+            <p className="mt-1 whitespace-pre-wrap leading-5 text-muted">{row.root_cause}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-muted">
+              <span>第 {row.revision} 版 · {row.status === 'active' ? '有效' : '已撤回'}</span>
+              <button type="button" disabled={busy} onClick={() => void editCase(row)} className="underline disabled:opacity-40">更正或撤回</button>
+            </div>
+          </div>)}
+        </section>
+      </div>
+    </details>
+  );
+}

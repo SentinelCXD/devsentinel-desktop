@@ -22,7 +22,7 @@ export interface LLMErrorInfo {
 export type ReplyRun =
   | { status: 'running' | 'stopping'; startedAt: number }
   | { status: 'interrupted' }
-  | { status: 'completed' | 'stopped' | 'failed'; finishedAt: number; elapsedMs: number };
+  | { status: 'completed' | 'stopped' | 'failed' | 'limited'; finishedAt: number; elapsedMs: number };
 
 // token 用量：usage 事件和 UsageChips 组件共用
 export type Usage = {

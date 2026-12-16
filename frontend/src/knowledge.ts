@@ -1,0 +1,44 @@
+export type Evidence = {
+  evidence_id: string;
+  run_id: string;
+  source: string;
+  observation: string;
+};
+
+export type HistoricalCase = {
+  case_id: string;
+  investigation_id: string;
+  confirmation_run_id?: string;
+  revision: number;
+  status: 'active' | 'retracted';
+  service: string;
+  symptom: string;
+  root_cause: string;
+  applicability: string;
+  confirmed_by: string;
+  confirmed_at: string;
+  retracted_by?: string;
+  reason: string;
+  evidence: Evidence[];
+};
+
+export type Knowledge = {
+  budget_report?: string | null;
+  budget_reports?: Record<string, string>;
+  evidence: Evidence[];
+  case: HistoricalCase | null;
+  revisions: HistoricalCase[];
+  usage: { run_id: string; known_total_tokens: number; total_tokens: number | null; sdk_requests: number }[];
+};
+
+export async function knowledgeRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = data?.detail;
+    throw new Error(typeof detail === 'string' ? detail
+      : detail?.review ? `${detail.message}：${detail.review.reason}`
+      : detail?.message ?? `请求失败（HTTP ${response.status}），请刷新后重试。`);
+  }
+  return data as T;
+}

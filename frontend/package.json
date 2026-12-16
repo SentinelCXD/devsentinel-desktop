@@ -5,6 +5,7 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
     "dev:vite": "vite",
     "build:electron": "tsc electron/main.ts --module NodeNext --moduleResolution NodeNext --target ES2022 --skipLibCheck --outDir dist-electron",
     "dev": "concurrently -k \"vite\" \"npm run build:electron && wait-on http://localhost:5173 && electron .\""

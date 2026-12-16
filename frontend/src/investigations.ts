@@ -1,5 +1,6 @@
 import { finalizeSteps, type TimelineStep } from './timeline';
 import type { LLMErrorInfo, ReplyRun, Usage } from './type';
+import { normalizeBudgetStop } from './replyOutcome';
 
 export type Reply = {
   output: string;
@@ -53,7 +54,7 @@ export async function loadInvestigations(): Promise<Investigation[]> {
               run: { status: 'interrupted' },
               steps: finalizeSteps(turn.steps),
             }
-          : turn,
+          : normalizeBudgetStop(turn),
       ),
     }));
   } finally {

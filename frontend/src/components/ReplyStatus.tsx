@@ -37,6 +37,7 @@ export default function ReplyStatus({ run, onRetry }: { run: ReplyRun | null; on
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted">
       <span role="status" className="flex flex-wrap items-center gap-x-3">
         {run.status === 'stopped' && <span className="text-warning">已停止</span>}
+        {run.status === 'limited' && <span className="text-warning">预算已停止</span>}
         {run.status === 'failed' && <span className="text-danger">请求失败</span>}
         {run.status === 'interrupted' && <span className="text-warning">上次运行中断</span>}
         {finished && <MessageTime at={run.finishedAt} label="结束时间" />}

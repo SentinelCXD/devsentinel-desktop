@@ -1,0 +1,118 @@
+# 主从调查与历史案例记忆
+
+桌面端的 Agent 调查启用主 Agent 与一个只读调查子 Agent。主 Agent 根据证据缺口决定是否委派；
+子 Agent 有自己的消息与工具循环，返回摘要、证据 ID 和未确认项。主 Agent 可按 ID 回查工具正文。
+历史案例来自用户明确确认的归档，跨调查召回时只提供参考，当前根因仍需本次现场证据支持。
+
+## 使用
+
+按原方式启动后端和前端。在调查结束后展开「证据与历史案例」，核对原文，填写服务、症状、
+根因、适用条件、确认署名及本次操作原因，选择最多八条证据并明确确认。归档前会进行一次模型
+正文复核，引用无效、矛盾、证据不足或预算不可用时不保存。有效案例会在相关新调查中召回。
+
+历史案例列表支持更正、撤回和重新确认。编辑其他调查的案例时，界面读取它自己的原文与修订
+记录。更正需要匹配旧 revision；撤回后不再召回，旧版本和证据快照保留。
+确认署名是本机用户填写的审计信息，不代表新增了身份认证。
+
+API 客户端在 `POST /api/agent/diagnose_agent` 请求中增加 `"collaboration": true` 启用。
+不传时保留单 Agent 路径；原有工单审批独立运行，批准工单不会触发案例归档。
+前端可通过 `VITE_AGENT_API_URL` 指定完整 Agent API 基地址，默认仍为 `http://127.0.0.1:8000/api/agent`。
+
+## 代码位置
+
+- `services/agent/orchestrator.py`：共享运行、异步委派、历史版本刷新、统一预算。
+- `services/agent/investigator.py`：四轮以内、45秒超时的私有只读调查；执行处校验工具集合，不能写入或递归委派。
+- `services/agent/evidence_store.py`：运行、稳定证据 ID、工具返回的完整受限正文、模型用量、已完成子任务缓存。
+- `services/agent/memory_store.py`：结构化案例与版本快照；防重、更正、撤回使用事务。
+- `services/agent/reporter.py`：归档候选的来源和正文支持关系复核。
+- `services/agent/knowledge_api.py`：人工确认及查询入口。
+- `frontend/src/components/KnowledgePanel.tsx`、`MemoryForm.tsx`：证据与历史案例的查看及操作。
+
+数据增量保存在既有本机 `investigations.sqlite3`，目录由 `DEVSENTINEL_DATA_DIR` 指定，默认
+`~/.devsentinel`。没有将本地学习实验中的固定 ID、确认身份或 PostgreSQL schema 作为正式数据迁入。
+
+## 新增接口
+
+| 接口 | 行为 |
+|---|---|
+| `GET /api/agent/investigations/{id}/knowledge` | 本次证据、当前案例、修订及各轮用量 |
+| `GET /api/agent/memory` | 本机有效和已撤回案例 |
+| `POST /api/agent/investigations/{id}/memory` | 明确确认、复核后归档或更正 |
+| `POST /api/agent/memory/{case_id}/retract` | 按旧 revision 撤回并保存快照 |
+
+归档请求包含 `run_id`、`service`、`symptom`、`root_cause`、`applicability`、`evidence_ids`、
+`confirmed_by`、`reason`、`expected_revision`、`confirm: true`。首次归档的 `expected_revision` 为0。
+撤回请求包含 `expected_revision`、`confirmed_by`、`reason`、`confirm: true`。
+版本冲突和复核不支持返回409，字段或引用无效返回422。相同内容重复归档返回已有案例。
+查询还会为已耗尽且用量已知的最近一轮返回 `budget_report`，界面可以直接展示保存的原文报告；
+该查询不请求模型、不重置用量，也不确认或归档根因。
+`budget_reports` 按 run_id 返回各轮已知预算停止的报告，用于恢复前端旧历史。每份报告只使用
+该轮及之前取得的原文，不把后续调查的新发现写回较早报告。
+
+## 成本、恢复与边界
+
+父 Agent、子 Agent 与归档复核共用每轮30000 token软预算。请求前先保存待定记录，每次响应立即更新用量。
+关闭协作路径的SDK隐式重试。达到阈值后不再请求模型；当前响应可消费，因此不是严格硬上限。
+接近限额时，根据上一轮父请求的实际输入量和输出上限提前停止调查，保留最多6000 token的报告
+额度。子调查同样保留主报告额度。收尾使用精简的证据上下文，不携带工具schema；模型在收尾时
+发出工具调用也不执行。已耗尽或剩余额度不足时，直接按保存的原文输出阶段性报告，并标注根因
+尚未确认。模型收尾的真实用量仍计入同一软预算，不保证硬上限或根因已查明。
+异常、取消或无 usage 的请求保留未知状态，不计为免费，该运行停止继续自动请求。
+检查后可开始新一轮调查；新轮有独立预算，界面仍显示整个调查已知与未知用量。
+
+已经完成的子任务按运行与任务内容缓存，重试可复用。未完成的只读调查可能重做；未实现跨进程
+恢复子循环或 exactly-once。现有父调查消息持久化继续负责连续追问与已完成回答的重放。
+历史案例在每次父模型请求前重新读取有效版本；缓存摘要不会自动变成新证据。
+
+本版为手写主从循环，历史召回采用服务/症状词匹配，最多三条。多个并行子 Agent、向量召回、
+LangGraph从属子图对照及身份隔离不在本版范围。正文复核仍可能误判；程序核对引文来源与
+复核结果，不把模型的 supported 当作根因客观正确的保证，归档需要用户核对后明确操作。
+
+## 验证与合成演示
+
+```bash
+cd backend
+.venv/bin/python -m pytest -q
+.venv/bin/python -m experiments.run_collaboration_demo
+```
+
+演示使用脚本模型、真实 registry/read_log 和临时合成日志及数据库。执行父子调查、原文回查、
+归档、召回、防重与撤回，真实模型请求为0；输出中的 token 是脚本给定值，不是实际账单。
+
+浏览器复现可分别启动：
+
+```bash
+cd backend
+.venv/bin/python -m experiments.run_collaboration_demo --serve --port 18001
+```
+
+```bash
+cd frontend
+VITE_AGENT_API_URL=http://127.0.0.1:18001/api/agent npx vite --host 127.0.0.1 --port 5174 --strictPort
+```
+
+打开 `http://127.0.0.1:5174`，输入 `orders 504`。演示确认身份与资料均为合成，数据与正常运行隔离。
+
+当前验证：后端299项通过，前端6项状态恢复测试通过；ESLint和Vite构建通过；浏览器验证原文回查、更正为第2版、跨调查编辑、
+撤回为第3版及修订保留，320、768、1024、1440px视口无横向溢出，浏览器无error/warn。
+前端原生 `npx tsc -b` 被既有 TypeScript 5.6 与 `erasableSyntaxOnly` 配置不兼容阻断；
+使用临时配置只省略该不受支持选项，对应用和Vite配置完成类型检查，未修改依赖或原tsconfig。
+单测与演示验证控制流及契约，没有新增真实模型质量或稳定准确率评测。
+预算回归使用五轮实际用量作为固定回放输入，验证提前收尾、已耗尽运行的无模型原文报告、
+子调查预留额度、收尾工具不执行，以及旧失败记录的界面展示。回放的模型响应为合成，不将其
+报告生成成本当作真实生产采样结果。
+
+## 页面状态与历史恢复
+
+已知预算到达显示为“预算已停止”，并把后端返回的原文阶段性报告恢复到对应回复正文。
+旧 IndexedDB 中保存的 failed 状态会在读取时识别，保留原错误信息、结束时间、耗时和已有输出；
+恢复重复执行不会重复追加报告。网络错误、上游错误和用量未知仍按失败处理；预算收尾期间
+出现真正的模型请求失败也不会被改成正常停止。
+
+删除/重命名确认框使用半透明 scrim，保留背景页面可见；删除仍是移入最近删除。
+浏览器验证包含桌面取消焦点返回、删除与恢复，以及320px侧栏内弹窗的尺寸和Esc取消。
+前端状态恢复测试使用当前Node22自带测试工具，无新增测试框架：
+
+```bash
+cd frontend && npm test
+```

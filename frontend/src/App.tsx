@@ -12,9 +12,11 @@ import { applyEvent, finalizeSteps, isTimelineEvent, resolveApproval } from './t
 import ApprovalModal, { type ApprovalEvent } from './components/ApprovalModal';
 import InvestigationHistory from './components/InvestigationHistory';
 import ThemeToggle from './components/ThemeToggle';
+import KnowledgePanel from './components/KnowledgePanel';
+import { finishedStatus, recoverBudgetReport } from './replyOutcome';
 import { investigationTitle, loadInvestigations, saveInvestigations, type Investigation, type InvestigationTurn, type Reply } from './investigations';
 
-const API_URL = 'http://127.0.0.1:8000/api/agent';
+const API_URL = import.meta.env.VITE_AGENT_API_URL ?? 'http://127.0.0.1:8000/api/agent';
 const NEAR_BOTTOM_PX = 48;
 
 type TurnTarget = { id: string; turn_id: string };
@@ -155,6 +157,22 @@ const App: React.FC = () => {
     }
   };
 
+  const recoverBudgetReports = useCallback((investigationId: string, reports: Record<string, string>) => {
+    setInvestigations((previous) => {
+      let changed = false;
+      const updated = previous.map((investigation) => {
+        if (investigation.id !== investigationId) return investigation;
+        const turns = investigation.turns.map((turn) => {
+          const recovered = reports[turn.id] ? recoverBudgetReport(turn, reports[turn.id]) : turn;
+          if (recovered !== turn) changed = true;
+          return recovered;
+        });
+        return changed ? { ...investigation, turns } : investigation;
+      });
+      return changed ? updated : previous;
+    });
+  }, []);
+
   const send = async (request: SendRequest) => {
     if (abortRef.current) return;
     scrollToLatest();
@@ -180,11 +198,12 @@ const App: React.FC = () => {
     }
 
     let failure: LLMErrorInfo | null = null;
+    let budgetSummary = false;
     try {
       const res = await fetch(`${API_URL}/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, mock_error: request.mockError || undefined }),
+        body: JSON.stringify({ messages, collaboration: endpoint === 'diagnose_agent', mock_error: request.mockError || undefined }),
         signal: controller.signal,
       });
       controller.signal.throwIfAborted();
@@ -237,6 +256,7 @@ const App: React.FC = () => {
             return;
           }
           if (isTimelineEvent(evt)) {
+            if (evt.type === 'step_result' && evt.name === 'budget_summary') budgetSummary = true;
             update((prev) => ({ ...prev, steps: applyEvent(prev.steps, evt) }));
             if (evt.type === 'approval_required') setPendingApproval(evt);
           } else if (evt.type === 'reasoning') {
@@ -268,7 +288,7 @@ const App: React.FC = () => {
     } finally {
       const stopped = controller.signal.aborted;
       const run: ReplyRun = {
-        status: stopped ? 'stopped' : failure ? 'failed' : 'completed',
+        status: finishedStatus(stopped, failure, budgetSummary),
         finishedAt: Date.now(),
         elapsedMs: performance.now() - startedAt,
       };
@@ -526,6 +546,9 @@ const App: React.FC = () => {
                     </article>
                   );
                 })}
+              {activeId && latestTurn && <KnowledgePanel key={activeId} apiUrl={API_URL}
+                investigationId={activeId} runId={latestTurn.id} question={turns[0]?.question ?? latestTurn.question}
+                busy={loading} onBudgetReports={recoverBudgetReports} />}
             </div>
             <div hidden={showInvestigation} className="flex flex-col gap-5">
               <ThinkingBlock thinking={reply.thinking} />
