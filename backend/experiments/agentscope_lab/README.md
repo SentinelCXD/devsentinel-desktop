@@ -1,6 +1,6 @@
 # AgentScope 2.0.13 消息与只读工具实验
 
-本目录用于独立实验。官方稳定版为 AgentScope 2.0.13；1.x 的 `ReActAgent`、
+本目录用于独立实验，锁定 AgentScope 2.0.13；1.x 的 `ReActAgent`、
 `register_tool_function` 示例不能直接套用。采用 2.0.13 的 `Agent`、`UserMsg`、
 `Toolkit` 与 `reply_stream` 入口。
 
@@ -74,10 +74,33 @@ experiments/agentscope_lab/.venv/bin/python -m experiments.agentscope_lab.compar
 原生 Msg 输入、formatter 输出、实际包装函数入口、函数体执行、校验来源和最终 state。
 `summary.json` 与 `report.md` 汇总检查结果；脚本检查失败时返回非零退出码。
 
-当前验收：8 项独立环境检查通过，覆盖 7 种非法参数及错 ID、下一轮丢失/改写/重复错误、
-formatter 漏结果等反例；后端 238 项测试通过。完整主轨迹在本地
-`eval/runs/20261212_140534_903059_agentscope_compare/`，同题基线在
-`eval/runs/20261212_135455_563170_tool_compare/`。
+2026-12-17 复验：四条主轨迹（两用例 × 原生/严格）与两条数字字符串探针全部通过。
+成功用例为 2 次调用请求、2 条结果、2 次函数体执行、3 轮模型调用；非法后修正用例为
+3 次调用请求、3 条结果、2 次函数体执行、4 轮模型调用。非法调用也有错误结果，关联
+`repair_log_01`，并完整进入下一轮原生消息和 formatter 输出。函数体记录只有两次合法执行，
+严格路径的非法调用还具有执行前后计数 0 → 0 的记录。
+
+8 项独立环境检查通过，覆盖 7 种非法参数及错 ID、下一轮丢失/改写/重复错误、formatter
+漏结果等反例。另保存三条只修改审计输入副本的反例，用于证明审计器能发现错 ID 和两层
+输入中的漏回填；原始运行轨迹保留不变。手写/图版基线各 3 次采样全部通过。
+AgentScope 环境 `pip check` 无依赖冲突；后端当天上午全量回归为 348 passed、17 条
+LangSmith 弃用警告，本轮只更新工程记录与证据，生产和测试代码未改动。
+
+本地证据根目录为 `eval/runs/20261217_142426_510276_agentscope_afternoon/`：
+
+- `baseline/`：手写/图版成功与非法后修正用例，每路径 3 次采样及汇总。
+- `agentscope/`：四条主轨迹、两条探针、每轮模型输入、事件、状态、版本及完整依赖快照。
+- `minimal_invalid.json`、`agentscope_*_decisive.json`：最小校验与非法调用的关键执行/回填记录。
+- `audit_mutations.json`、`agentscope-checks.log`：审计反例结果与 8 项检查日志。
+- `sources/`、`source_hashes.json`、`backend-environment.json`：实验脚本快照、源文件哈希与后端版本。
+- `reproduce.sh`：在同一仓库和已安装的独立解释器中生成一套新轨迹；不覆盖本次原始证据。
+
+可分享的 [evidence.json](evidence.json) 保留原始文件 SHA-256、实际函数体记录及每轮
+原生/格式化工具结果摘录。固定脚本会按顺序给出修正请求，因此不代表真实模型的自主修正。
+
+`compression_tool_enabled=False` 只控制是否暴露 CompressContext 工具，不关闭阈值触发的
+自动上下文压缩。本次短轨迹的 `state.summary` 为空，结果正文在后续输入中逐字一致；
+尚未验证长输出截断、历史压缩或 offloader 回读。长任务需分别核对原始轨迹、保留上下文和实际模型输入。
 
 严格路径的 `RawFixtureAgent` 在框架修复前执行原始 JSON schema 校验，保证 `"20"`
 不会隐式变成合法整数。它使用 2.0.13 的私有 `_execute_tool_call` 和
@@ -96,7 +119,7 @@ formatter 漏结果等反例；后端 238 项测试通过。完整主轨迹在�
 - [Agent 循环](https://docs.agentscope.io/en/versions/2.0.13/building-blocks/agent/overview)
 - [模型接口](https://docs.agentscope.io/en/versions/2.0.13/building-blocks/model/llm)
 
-文档核对日期：2026-12-12。Context7 对指定版本仅提供相近版本索引，最终以官方
+文档核对日期：2026-12-17。Context7 对指定版本仅提供相近版本索引，最终以官方
 2.0.13 文档、已安装 SDK 源码和本次轨迹交叉核对。累计调用与结果保存在
 `state.context` 的 assistant 消息中；本锁定版本通过流返回的最终 Msg 仅含最后一轮文本。
 只读工具实验不替代权限、审批、中断或持久化恢复验证。

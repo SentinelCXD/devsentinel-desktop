@@ -1,6 +1,7 @@
 {
-  "recorded_date": "2026-12-12",
+  "recorded_date": "2026-12-17",
   "mode": "scripted_model_fixed_tools_no_provider_requests",
+  "scope": "固定脚本模型与合成只读工具；校验编排契约，不测真实模型诊断质量。",
   "fixture_sha256": "66c787c55a5c2af451af8691f6f9f8c265d02319c8da285583c87cec7604c77c",
   "python": "3.14.10",
   "versions": {
@@ -10,11 +11,34 @@
     "jsonschema": "4.26.0",
     "json-repair": "0.64.10"
   },
-  "source_directory": "eval/runs/20261212_140534_903059_agentscope_compare",
-  "baseline_directory": "eval/runs/20261212_135455_563170_tool_compare",
+  "source_directory": "eval/runs/20261217_142426_510276_agentscope_afternoon/agentscope",
+  "baseline_directory": "eval/runs/20261217_142426_510276_agentscope_afternoon/baseline",
+  "source_hashes": {
+    "experiments/fixtures/readonly_tools_v1.json": "66c787c55a5c2af451af8691f6f9f8c265d02319c8da285583c87cec7604c77c",
+    "experiments/fixture_tools.py": "832dc91bac297248f503423351d9e5be62dcaaabf1954f9e77baa18e34ff2e98",
+    "experiments/trace_audit.py": "e9bc8a05c88e1753108a4b26838a2dffcc26ca72243a3a63887d3c32034c91bd",
+    "experiments/run_tool_compare.py": "0f60976f6ec7d66d813cb1bc6635b47130f558c7324ca9115d27d6edf1ccfacb",
+    "experiments/plan_execute.py": "6a442333934372f9240df883b75032c80723f42d029d3d3733d1a9fab881d360",
+    "experiments/agentscope_lab/adapter.py": "404e9f35ed43f881da4764fdc3bc37ec70b6569edf7aa33bec01734bade2d806",
+    "experiments/agentscope_lab/compare.py": "78a959ef105896457ad38e36ccf502c615ea308e581fb3d35467c6acff2fa395",
+    "experiments/agentscope_lab/checks.py": "1846f298f109e58869b7e82ab566aae050c98b8e3cc1a1f41a03a9a135c31ccd",
+    "experiments/agentscope_lab/quickstart.py": "b47ef478e45a2822d080270a7367fd9fe0710b4b32b410863490fd97cc378ff1",
+    "experiments/agentscope_lab/requirements.lock.txt": "d5bf64f8ae28d72442cf656ee58480e7b32cac86fd4adb5fa7732dd1da9ba20e"
+  },
+  "backend_environment": {
+    "python": "3.14.10",
+    "versions": {
+      "langgraph": "1.2.25",
+      "langchain-core": "1.9.2",
+      "jsonschema": "4.26.0",
+      "openai": "2.54.0",
+      "mcp": "1.30.0"
+    },
+    "git_head": "638c63087bfcb1613f1afdd0ce8f93708d752772"
+  },
   "baseline": {
     "mode": "scripted_model_fixed_tools",
-    "repeats": 1,
+    "repeats": 3,
     "fixture_sha256": "66c787c55a5c2af451af8691f6f9f8c265d02319c8da285583c87cec7604c77c",
     "versions": {
       "langgraph": "1.2.25",
@@ -31,9 +55,11 @@
         "body_calls": 2,
         "decision_calls": 3,
         "validation_failures": 0,
-        "median_ms": 0.5030420143157244,
+        "median_ms": 0.6066670030122623,
         "samples_ms": [
-          0.5030420143157244
+          0.5251249967841431,
+          0.6066670030122623,
+          0.6235420005396008
         ],
         "passed": true
       },
@@ -45,9 +71,11 @@
         "body_calls": 2,
         "decision_calls": 5,
         "validation_failures": 0,
-        "median_ms": 4.05933300498873,
+        "median_ms": 4.487792000873014,
         "samples_ms": [
-          4.05933300498873
+          4.863291993387975,
+          4.487792000873014,
+          4.3778750114142895
         ],
         "passed": true
       },
@@ -59,9 +87,11 @@
         "body_calls": 2,
         "decision_calls": 4,
         "validation_failures": 1,
-        "median_ms": 0.5574589886236936,
+        "median_ms": 0.7158749940572307,
         "samples_ms": [
-          0.5574589886236936
+          0.7482499931938946,
+          0.7158749940572307,
+          0.7119169895304367
         ],
         "passed": true
       },
@@ -73,9 +103,11 @@
         "body_calls": 2,
         "decision_calls": 7,
         "validation_failures": 1,
-        "median_ms": 4.979124991223216,
+        "median_ms": 5.95416700525675,
         "samples_ms": [
-          4.979124991223216
+          6.0544580046553165,
+          5.95416700525675,
+          5.8465000038268045
         ],
         "passed": true
       }
@@ -119,7 +151,7 @@
         "all_results_visible_in_next_native_model_input": true,
         "all_results_visible_in_next_formatted_model_input": true
       },
-      "source_sha256": "dd6fe1395cc803493cfd84fa8117390f30c02c560ccf5f03444f271bcfa4f246",
+      "source_sha256": "e01103e3e8cea08584e519eeb90380d7544bb91d9eef58f2fe4b12bac57dda65",
       "events": [
         {
           "type": "tool_call",
@@ -163,7 +195,65 @@
           }
         }
       ],
-      "raw_checks": []
+      "body_execution_count": 2,
+      "raw_checks": [],
+      "model_inputs": [
+        {
+          "round": 1,
+          "native_tool_results": [],
+          "formatted_tool_messages": []
+        },
+        {
+          "round": 2,
+          "native_tool_results": [
+            {
+              "id": "success_log_01",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "success_log_01",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            }
+          ]
+        },
+        {
+          "round": 3,
+          "native_tool_results": [
+            {
+              "id": "success_log_01",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            },
+            {
+              "id": "success_code_02",
+              "name": "search_code",
+              "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "state": "success"
+            }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "success_log_01",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "success_code_02",
+              "content": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "name": "search_code"
+            }
+          ]
+        }
+      ]
     },
     {
       "case": "success",
@@ -205,7 +295,7 @@
         "raw_validation_matches_fixture": true,
         "shared_dispatcher_sees_original_args": true
       },
-      "source_sha256": "6ecd968c1e0259db452992ab9e98c47ab6a07b0d2256bb11e843d0f2b766d2cc",
+      "source_sha256": "fc67820e741991783c29d7ba326a7e43df185f115ed3aa8547ef6859d1a3b84c",
       "events": [
         {
           "type": "tool_call",
@@ -249,6 +339,7 @@
           }
         }
       ],
+      "body_execution_count": 2,
       "raw_checks": [
         {
           "id": "success_log_01",
@@ -272,6 +363,63 @@
           "valid": true,
           "body_calls_before": 1,
           "body_calls_after": 2
+        }
+      ],
+      "model_inputs": [
+        {
+          "round": 1,
+          "native_tool_results": [],
+          "formatted_tool_messages": []
+        },
+        {
+          "round": 2,
+          "native_tool_results": [
+            {
+              "id": "success_log_01",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "success_log_01",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            }
+          ]
+        },
+        {
+          "round": 3,
+          "native_tool_results": [
+            {
+              "id": "success_log_01",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            },
+            {
+              "id": "success_code_02",
+              "name": "search_code",
+              "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "state": "success"
+            }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "success_log_01",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "success_code_02",
+              "content": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "name": "search_code"
+            }
+          ]
         }
       ]
     },
@@ -312,7 +460,7 @@
         "all_results_visible_in_next_native_model_input": true,
         "all_results_visible_in_next_formatted_model_input": true
       },
-      "source_sha256": "225638a9e2429767cae2cd92cc845117cc36f3fd637e3515e1cce273afcab2a8",
+      "source_sha256": "7befe2fb307257b882c8809e26d4eb347d5d337864f70b3e3b320874b1ac2de4",
       "events": [
         {
           "type": "tool_call",
@@ -369,188 +517,108 @@
           }
         }
       ],
+      "body_execution_count": 2,
       "raw_checks": [],
-      "second_model_request": {
-        "model": "fixture-script-v1",
-        "messages": [
-          {
-            "name": "system",
-            "content": [
-              {
-                "type": "text",
-                "text": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。",
-                "id": "05671fb4fe5a487d86ce660df9c84ded",
-                "created_at": "2026-12-12T14:05:35.168189",
-                "finished_at": null
-              }
-            ],
-            "role": "system",
-            "id": "2d5d6e8fd81f400f820b35f99c4b04f9",
-            "metadata": {},
-            "created_at": "2026-12-12T14:05:35.168112",
-            "usage": null,
-            "finished_at": "2026-12-12T14:05:35.168112",
-            "finished_reason": null,
-            "structured_output": null,
-            "error": null
-          },
-          {
-            "name": "user",
-            "content": [
-              {
-                "type": "text",
-                "text": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
-                "id": "6299beb19c064c769adbf98a0617f80c",
-                "created_at": "2026-12-12T14:05:35.165107",
-                "finished_at": null
-              }
-            ],
-            "role": "user",
-            "id": "e7c78a3d0c4d4295840d4f3409427c82",
-            "metadata": {},
-            "created_at": "2026-12-12T14:05:35.165018",
-            "usage": null,
-            "finished_at": "2026-12-12T14:05:35.165018",
-            "finished_reason": null,
-            "structured_output": null,
-            "error": null
-          },
-          {
-            "name": "FixtureInvestigator",
-            "content": [
-              {
-                "type": "tool_call",
-                "id": "repair_log_01",
-                "name": "read_log",
-                "input": "{\"service\": \"order-service\", \"max_lines\": 0}",
-                "state": "finished",
-                "suggested_rules": [],
-                "created_at": "2026-12-12T14:05:35.166231",
-                "finished_at": null
-              },
-              {
-                "type": "tool_result",
-                "id": "repair_log_01",
-                "name": "read_log",
-                "output": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
-                "state": "error",
-                "metadata": {},
-                "created_at": "2026-12-12T14:05:35.167537",
-                "finished_at": null
-              }
-            ],
-            "role": "assistant",
-            "id": "6da8100b68fb472d92840da56ff7493d",
-            "metadata": {},
-            "created_at": "2026-12-12T14:05:35.166720",
-            "usage": null,
-            "finished_at": null,
-            "finished_reason": null,
-            "structured_output": null,
-            "error": null
-          }
-        ],
-        "formatted_messages": [
-          {
-            "role": "system",
-            "name": "system",
-            "content": [
-              {
-                "type": "text",
-                "text": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
-              }
-            ]
-          },
-          {
-            "role": "user",
-            "name": "user",
-            "content": [
-              {
-                "type": "text",
-                "text": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。"
-              }
-            ]
-          },
-          {
-            "role": "assistant",
-            "name": "FixtureInvestigator",
-            "content": null,
-            "tool_calls": [
-              {
-                "id": "repair_log_01",
-                "type": "function",
-                "function": {
-                  "name": "read_log",
-                  "arguments": "{\"service\": \"order-service\", \"max_lines\": 0}"
-                }
-              }
-            ]
-          },
-          {
-            "role": "tool",
-            "tool_call_id": "repair_log_01",
-            "content": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
-            "name": "read_log"
-          }
-        ],
-        "tools": [
-          {
-            "type": "function",
-            "function": {
+      "model_inputs": [
+        {
+          "round": 1,
+          "native_tool_results": [],
+          "formatted_tool_messages": []
+        },
+        {
+          "round": 2,
+          "native_tool_results": [
+            {
+              "id": "repair_log_01",
               "name": "read_log",
-              "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
-              "parameters": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": {
-                  "service": {
-                    "type": "string",
-                    "enum": [
-                      "order-service"
-                    ],
-                    "description": "此 fixture 仅提供 order-service 的合成日志。"
-                  },
-                  "max_lines": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 50,
-                    "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
-                  }
-                },
-                "required": [
-                  "service",
-                  "max_lines"
-                ],
-                "additionalProperties": false
-              }
+              "result": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
+              "state": "error"
             }
-          },
-          {
-            "type": "function",
-            "function": {
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
+              "name": "read_log"
+            }
+          ]
+        },
+        {
+          "round": 3,
+          "native_tool_results": [
+            {
+              "id": "repair_log_01",
+              "name": "read_log",
+              "result": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
+              "state": "error"
+            },
+            {
+              "id": "repair_log_02",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_02",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            }
+          ]
+        },
+        {
+          "round": 4,
+          "native_tool_results": [
+            {
+              "id": "repair_log_01",
+              "name": "read_log",
+              "result": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
+              "state": "error"
+            },
+            {
+              "id": "repair_log_02",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            },
+            {
+              "id": "repair_code_03",
               "name": "search_code",
-              "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
-              "parameters": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": {
-                  "query": {
-                    "type": "string",
-                    "enum": [
-                      "POOL_MAX"
-                    ],
-                    "description": "此 fixture 的固定查询词为 POOL_MAX。"
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "additionalProperties": false
-              }
+              "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "state": "success"
             }
-          }
-        ]
-      }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "Input validation failed for tool 'read_log': 0 is less than the minimum of 1 (at $.max_lines)",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_02",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_code_03",
+              "content": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "name": "search_code"
+            }
+          ]
+        }
+      ]
     },
     {
       "case": "invalid_then_repair",
@@ -592,7 +660,7 @@
         "raw_validation_matches_fixture": true,
         "shared_dispatcher_sees_original_args": true
       },
-      "source_sha256": "37e585fed55f146ce6827ce5cab2356cda928f6bf9152e90461bf00500fd3aa6",
+      "source_sha256": "64ff18153077aa66865e4a8bb5f169f68d2040a7bad50bfa5ca5d0af579fdcb3",
       "events": [
         {
           "type": "tool_call",
@@ -649,6 +717,7 @@
           }
         }
       ],
+      "body_execution_count": 2,
       "raw_checks": [
         {
           "id": "repair_log_01",
@@ -687,187 +756,106 @@
           "body_calls_after": 2
         }
       ],
-      "second_model_request": {
-        "model": "fixture-script-v1",
-        "messages": [
-          {
-            "name": "system",
-            "content": [
-              {
-                "type": "text",
-                "text": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。",
-                "id": "2735656ec21b4ce8a4e501f270bcd988",
-                "created_at": "2026-12-12T14:05:35.181832",
-                "finished_at": null
-              }
-            ],
-            "role": "system",
-            "id": "e0180c6c03724f0cb066be1d2f3652dc",
-            "metadata": {},
-            "created_at": "2026-12-12T14:05:35.181755",
-            "usage": null,
-            "finished_at": "2026-12-12T14:05:35.181755",
-            "finished_reason": null,
-            "structured_output": null,
-            "error": null
-          },
-          {
-            "name": "user",
-            "content": [
-              {
-                "type": "text",
-                "text": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。",
-                "id": "7610200fd4794419bce898aad060c347",
-                "created_at": "2026-12-12T14:05:35.179373",
-                "finished_at": null
-              }
-            ],
-            "role": "user",
-            "id": "2b1aff566fe94e0fb6c0db8adbfb62f2",
-            "metadata": {},
-            "created_at": "2026-12-12T14:05:35.179287",
-            "usage": null,
-            "finished_at": "2026-12-12T14:05:35.179287",
-            "finished_reason": null,
-            "structured_output": null,
-            "error": null
-          },
-          {
-            "name": "FixtureInvestigator",
-            "content": [
-              {
-                "type": "tool_call",
-                "id": "repair_log_01",
-                "name": "read_log",
-                "input": "{\"service\": \"order-service\", \"max_lines\": 0}",
-                "state": "finished",
-                "suggested_rules": [],
-                "created_at": "2026-12-12T14:05:35.180227",
-                "finished_at": null
-              },
-              {
-                "type": "tool_result",
-                "id": "repair_log_01",
-                "name": "read_log",
-                "output": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
-                "state": "error",
-                "metadata": {},
-                "created_at": "2026-12-12T14:05:35.181191",
-                "finished_at": null
-              }
-            ],
-            "role": "assistant",
-            "id": "f1e32aa061cd44a2976cfa7c6b345f3a",
-            "metadata": {},
-            "created_at": "2026-12-12T14:05:35.180720",
-            "usage": null,
-            "finished_at": null,
-            "finished_reason": null,
-            "structured_output": null,
-            "error": null
-          }
-        ],
-        "formatted_messages": [
-          {
-            "role": "system",
-            "name": "system",
-            "content": [
-              {
-                "type": "text",
-                "text": "根据实际工具结果调查故障，保留错误和未确认项，不把静态源码等同于运行根因。"
-              }
-            ]
-          },
-          {
-            "role": "user",
-            "name": "user",
-            "content": [
-              {
-                "type": "text",
-                "text": "请调查 order-service 的请求超时，先读取该服务日志，再查询 POOL_MAX 的源码；区分已见事实、候选机制和未确认项。"
-              }
-            ]
-          },
-          {
-            "role": "assistant",
-            "name": "FixtureInvestigator",
-            "content": null,
-            "tool_calls": [
-              {
-                "id": "repair_log_01",
-                "type": "function",
-                "function": {
-                  "name": "read_log",
-                  "arguments": "{\"service\": \"order-service\", \"max_lines\": 0}"
-                }
-              }
-            ]
-          },
-          {
-            "role": "tool",
-            "tool_call_id": "repair_log_01",
-            "content": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
-            "name": "read_log"
-          }
-        ],
-        "tools": [
-          {
-            "type": "function",
-            "function": {
+      "model_inputs": [
+        {
+          "round": 1,
+          "native_tool_results": [],
+          "formatted_tool_messages": []
+        },
+        {
+          "round": 2,
+          "native_tool_results": [
+            {
+              "id": "repair_log_01",
               "name": "read_log",
-              "description": "读取固定的合成服务日志。只支持 order-service；参数非法时应返回错误反馈，不执行工具函数。",
-              "parameters": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": {
-                  "service": {
-                    "type": "string",
-                    "enum": [
-                      "order-service"
-                    ],
-                    "description": "此 fixture 仅提供 order-service 的合成日志。"
-                  },
-                  "max_lines": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 50,
-                    "description": "返回行数上限，必须为 1 到 50 的整数；固定日志只有一行。"
-                  }
-                },
-                "required": [
-                  "service",
-                  "max_lines"
-                ],
-                "additionalProperties": false
-              }
+              "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
+              "state": "error"
             }
-          },
-          {
-            "type": "function",
-            "function": {
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
+              "name": "read_log"
+            }
+          ]
+        },
+        {
+          "round": 3,
+          "native_tool_results": [
+            {
+              "id": "repair_log_01",
+              "name": "read_log",
+              "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
+              "state": "error"
+            },
+            {
+              "id": "repair_log_02",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_02",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            }
+          ]
+        },
+        {
+          "round": 4,
+          "native_tool_results": [
+            {
+              "id": "repair_log_01",
+              "name": "read_log",
+              "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
+              "state": "error"
+            },
+            {
+              "id": "repair_log_02",
+              "name": "read_log",
+              "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "state": "success"
+            },
+            {
+              "id": "repair_code_03",
               "name": "search_code",
-              "description": "查询固定的合成源码片段。仅支持 POOL_MAX；源码机制不能单独证明请求根因或实际部署版本。",
-              "parameters": {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": {
-                  "query": {
-                    "type": "string",
-                    "enum": [
-                      "POOL_MAX"
-                    ],
-                    "description": "此 fixture 的固定查询词为 POOL_MAX。"
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "additionalProperties": false
-              }
+              "result": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "state": "success"
             }
-          }
-        ]
-      }
+          ],
+          "formatted_tool_messages": [
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_01",
+              "content": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_log_02",
+              "content": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
+              "name": "read_log"
+            },
+            {
+              "role": "tool",
+              "tool_call_id": "repair_code_03",
+              "content": "[源码] synthetic/src/db.py:12 POOL_MAX = int(os.getenv(\"POOL_MAX\", \"1\"))",
+              "name": "search_code"
+            }
+          ]
+        }
+      ]
     }
   ],
   "probes": [
@@ -906,7 +894,8 @@
           "result": "[日志] synthetic/order-service.log:1 request_id=req-demo service=order-service event=db_acquire_timeout wait_ms=3000 pool_max=1",
           "state": "success"
         }
-      ]
+      ],
+      "source_sha256": "b14facfcf376f0163381b3fcdd88563966e19b3d191addfdaa9ad0d0a1e06c61"
     },
     {
       "engine": "agentscope_strict",
@@ -939,7 +928,62 @@
           "result": "[错误] read_log.max_lines 必须为 1 到 50 的整数；本次未执行工具函数。",
           "state": "error"
         }
-      ]
+      ],
+      "source_sha256": "5b68dd597f9a74e067e834b5e29be42c4f8540cdc3247e8014fa2e9fe3934df8"
     }
+  ],
+  "audit_mutations": {
+    "scope": "仅修改已保存输入的副本来检验审计器，不代表真实框架发生该故障",
+    "mutations": [
+      {
+        "mutation": "wrong_result_id",
+        "expected_rejection": "calls_have_unique_matching_results",
+        "failed_checks": [
+          "calls_have_unique_matching_results",
+          "native_events_match_audit_view",
+          "stored_reply_message_matches_actual_results",
+          "all_results_visible_in_next_native_model_input",
+          "all_results_visible_in_next_formatted_model_input"
+        ]
+      },
+      {
+        "mutation": "missing_native_error",
+        "expected_rejection": "all_results_visible_in_next_native_model_input",
+        "failed_checks": [
+          "all_results_visible_in_next_native_model_input"
+        ]
+      },
+      {
+        "mutation": "missing_formatted_error",
+        "expected_rejection": "all_results_visible_in_next_formatted_model_input",
+        "failed_checks": [
+          "all_results_visible_in_next_formatted_model_input"
+        ]
+      }
+    ]
+  },
+  "verification": {
+    "agentscope_unittest": {
+      "tests": 8,
+      "passed": true,
+      "log": "agentscope-checks.log",
+      "sha256": "aa861620e1261f6a9f172377aead82ff8374354877cbf3f3a8d74367b826732a"
+    },
+    "dependency_check": {
+      "result": "No broken requirements found.",
+      "log": "pip-check.log",
+      "sha256": "d96393322f2d629f482c6b28e9754710f8062829e6e0ead91aa297c7d95f7df5"
+    },
+    "backend_regression": {
+      "recorded_period": "2026-12-17 上午",
+      "passed": 348,
+      "warnings": 17,
+      "source": "上午执行 .venv/bin/python -m pytest -q；本次生产及测试代码未改动。"
+    }
+  },
+  "reproduce": [
+    ".venv/bin/python -m experiments.run_tool_compare --repeats 3 --output-dir eval/runs/agentscope_reproduced/baseline",
+    "experiments/agentscope_lab/.venv/bin/python -m unittest experiments.agentscope_lab.checks -v",
+    "experiments/agentscope_lab/.venv/bin/python -m experiments.agentscope_lab.compare --baseline-dir eval/runs/agentscope_reproduced/baseline --output-dir eval/runs/agentscope_reproduced/agentscope"
   ]
 }
