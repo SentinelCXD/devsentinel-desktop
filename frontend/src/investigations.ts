@@ -1,6 +1,7 @@
 import { finalizeSteps, type TimelineStep } from './timeline';
 import type { LLMErrorInfo, ReplyRun, Usage } from './type';
 import { normalizeBudgetStop } from './replyOutcome';
+import type { IncidentContext } from './incident';
 
 export type Reply = {
   output: string;
@@ -20,6 +21,7 @@ export type Investigation = {
   title?: string;
   pinned?: boolean;
   removedAt?: number;
+  incident_context?: IncidentContext;
 };
 
 export function investigationTitle(investigation: Investigation): string {

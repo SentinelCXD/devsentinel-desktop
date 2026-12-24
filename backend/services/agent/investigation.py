@@ -9,6 +9,8 @@ from typing import AsyncIterator, Iterator
 from uuid import UUID
 
 from .context import request_bytes
+from .incident import IncidentContext, normalize_incident_context
+from .incident_store import bind_incident_context, ensure_incident_tables, IncidentContextConflict, incident_events
 from .loop import CONTEXT_MAX_BYTES, agent_loop
 
 
@@ -29,24 +31,29 @@ def _open_db() -> Iterator[sqlite3.Connection]:
                 UNIQUE (investigation_id, turn_id)
             )
         """)
+        ensure_incident_tables(db)
         yield db
 
 
-def _save_turn(db: sqlite3.Connection, case_id: str, turn_id: str, messages: list[dict]) -> None:
+def _save_turn(db: sqlite3.Connection, case_id: str, turn_id: str, messages: list[dict],
+               incident_context: IncidentContext | None = None, *, legacy: bool = False) -> IncidentContext | None:
     """整轮原子更新，保留初次插入时的会话顺序。"""
     with db:
+        context = bind_incident_context(db, case_id, turn_id, incident_context, legacy=legacy)
         db.execute("""
             INSERT INTO investigation_turns (investigation_id, turn_id, messages)
             VALUES (?, ?, ?)
             ON CONFLICT (investigation_id, turn_id) DO UPDATE SET messages = excluded.messages
         """, (case_id, turn_id, json.dumps(messages, ensure_ascii=False)))
+    return context
 
 
 def _error(code: str, message: str, retryable: bool = False) -> dict:
     return {"type": "error", "code": code, "message": message, "retryable": retryable}
 
 
-async def investigate(question: str, metadata: object, *, collaboration: bool = False) -> AsyncIterator[dict]:
+async def investigate(question: str, metadata: object, *, collaboration: bool = False,
+                      incident_context: IncidentContext | dict | None = None) -> AsyncIterator[dict]:
     """仅接受桌面端的调查和提问标识，工具记录始终由服务端填入。"""
     try:
         if not isinstance(metadata, dict):
@@ -57,6 +64,12 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
             raise ValueError
     except ValueError:
         yield _error("investigation_invalid", "调查标识无效，请新开调查。")
+        return
+
+    try:
+        requested_context = normalize_incident_context(incident_context)
+    except ValueError:
+        yield _error("incident_context_invalid", "事故上下文无效，请检查字段、时间和输入长度。")
         return
 
     if not isinstance(question, str) or not question.strip():
@@ -91,22 +104,28 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
                     yield _error("investigation_turn_invalid", "请重新发送要追问的内容。")
                     return
                 last = turn[-1]
+                with db:
+                    context = bind_incident_context(db, case_key, turn_key, requested_context, legacy=True)
                 if last["role"] == "assistant" and not last.get("tool_calls"):
+                    if context is not None:
+                        for event in incident_events(case_key, turn_key, context):
+                            yield event
                     yield {"type": "content", "text": last["content"]}
                     return
             else:
                 turn = [user_message]
-                _save_turn(db, case_key, turn_key, turn)
+                context = _save_turn(db, case_key, turn_key, turn, requested_context, legacy=bool(turns))
 
             history = [message for key, prior in turns.items() if key != turn_key for message in prior]
             saved_length = len(turn)
-            if collaboration:
+            if collaboration or context is not None:
                 from .orchestrator import run_diagnosis
 
                 stream = run_diagnosis(question, investigation_id=case_key, run_id=turn_key,
-                                       history=history, turn=turn)
+                                       history=history, turn=turn, incident_context=context,
+                                       collaboration=collaboration)
             else:
-                stream = agent_loop(question, history=history, turn=turn)
+                stream = agent_loop(question, history=history, turn=turn, incident_context=context)
             async with aclosing(stream) as events:
                 async for event in events:
                     if len(turn) != saved_length:
@@ -114,6 +133,8 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
                         _save_turn(db, case_key, turn_key, turn)
                         saved_length = len(turn)
                     yield event
+    except IncidentContextConflict as exc:
+        yield _error("incident_context_conflict", str(exc))
     except (OSError, sqlite3.Error, json.JSONDecodeError):
         yield _error("investigation_storage", "本机调查记录暂时无法读取或保存。", retryable=True)
     finally:

@@ -47,7 +47,9 @@ async def knowledge(investigation_id: UUID):
     usage = [{"run_id": row["run_id"], **store.usage(row["run_id"])} for row in runs]
     reports = {row["run_id"]: saved_evidence_report(store, ident, row["run_id"]) for row in usage
                if row["usage_complete"] and row["known_total_tokens"] >= DEFAULT_TOKEN_BUDGET}
+    context = store.context(ident)
     return {"evidence": store.evidence(ident), "case": current,
+            "incident_context": context.as_data() if context is not None else None,
             "revisions": memory.revisions(current["case_id"]) if current else [],
             "usage": usage,
             "budget_report": reports.get(runs[-1]["run_id"]) if runs else None,

@@ -25,6 +25,7 @@ from services.mcp import manager as mcp_manager
 # 引入智能体模块
 from services.agent import diagnose_workflow, agent_loop
 from services.agent.investigation import investigate
+from services.agent.incident import IncidentContext
 # 人工审批：agent_loop 挂起时的唤醒入口
 from services.agent.loop import resolve_approval
 from services.agent.knowledge_api import router as knowledge_router
@@ -90,6 +91,10 @@ class ChatRequest(BaseModel):
     # 不用真把 DeepSeek 打挂
     mock_error: str | None = None
     stop: str | list[str] | None = None
+
+
+class DiagnosisRequest(ChatRequest):
+    incident_context: IncidentContext | None = None
 
 
 # DeepSeek 流式响应
@@ -205,7 +210,7 @@ class _AgentStreamResponse(StreamingResponse):
 
 # 手写 Agent 循环：模型自主决定调工具/何时停止，SSE 流式推送每步事件
 @app.post("/api/agent/diagnose_agent")
-async def diagnose_agent(req: ChatRequest):
+async def diagnose_agent(req: DiagnosisRequest):
     # 审批流联调（mock_error="approval"）：跳过 LLM 的随机性，确定性触发一次
     # draft_ticket 审批。挂起/唤醒走的是真实机制（create_approval Future +
     # /api/agent/approve），前端弹窗→决议→observation 回传全链路可测
@@ -214,17 +219,26 @@ async def diagnose_agent(req: ChatRequest):
 
     message = next((m for m in reversed(req.messages) if m.get("role") == "user"), {"content": ""})
     user_input = message["content"]
+    incident_context = getattr(req, "incident_context", None)
 
     async def gen():
         try:
             if "investigation" in message:
-                events = investigate(user_input, message["investigation"], collaboration=req.collaboration)
+                events = investigate(user_input, message["investigation"], collaboration=req.collaboration,
+                                     incident_context=incident_context)
             elif req.collaboration:
                 from uuid import uuid4
                 from services.agent.orchestrator import run_diagnosis
 
                 ident = str(uuid4())
-                events = run_diagnosis(user_input, investigation_id=ident, run_id=ident)
+                events = run_diagnosis(user_input, investigation_id=ident, run_id=ident,
+                                       incident_context=incident_context)
+            elif incident_context is not None:
+                from uuid import uuid4
+
+                ident = str(uuid4())
+                events = investigate(user_input, {"id": ident, "turn_id": ident},
+                                     incident_context=incident_context)
             else:
                 events = agent_loop(user_input)
             async with aclosing(events):

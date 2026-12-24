@@ -13,6 +13,8 @@ import ApprovalModal, { type ApprovalEvent } from './components/ApprovalModal';
 import InvestigationHistory from './components/InvestigationHistory';
 import ThemeToggle from './components/ThemeToggle';
 import KnowledgePanel from './components/KnowledgePanel';
+import IncidentContextForm from './components/IncidentContextForm';
+import { EMPTY_INCIDENT_DRAFT, incidentContextFromDraft, incidentContextToDraft, type IncidentContext } from './incident';
 import { finishedStatus, recoverBudgetReport } from './replyOutcome';
 import { investigationTitle, loadInvestigations, saveInvestigations, type Investigation, type InvestigationTurn, type Reply } from './investigations';
 
@@ -25,20 +27,31 @@ type SendRequest = {
   endpoint: 'diagnose_agent' | 'diagnose_workflow' | 'chat' | 'chat_once' | 'diagnose_structured' | 'extract_fault';
   messages: (Message & { investigation?: TurnTarget })[];
   mockError?: string;
+  incidentContext?: IncidentContext;
 };
 
 const EMPTY_REPLY: Reply = { output: '', thinking: '', usage: null, steps: [], run: null, error: null };
 const EMPTY_TURNS: InvestigationTurn[] = [];
 
-function investigationRequest(id: string, turn: InvestigationTurn): SendRequest {
+function investigationRequest(id: string, turn: InvestigationTurn, incidentContext?: IncidentContext): SendRequest {
   return {
     endpoint: 'diagnose_agent',
     messages: [{ role: 'user', content: turn.question, investigation: { id, turn_id: turn.id } }],
+    incidentContext,
   };
+}
+
+function withIncidentContext(previous: Investigation[], investigationId: string, context: IncidentContext | null | undefined): Investigation[] {
+  if (!context) return previous;
+  return previous.map((investigation) =>
+    investigation.id === investigationId && JSON.stringify(investigation.incident_context) !== JSON.stringify(context)
+      ? { ...investigation, incident_context: context } : investigation);
 }
 
 const App: React.FC = () => {
   const [prompt, setPrompt] = useState('');
+  const [incidentDraft, setIncidentDraft] = useState({ ...EMPTY_INCIDENT_DRAFT });
+  const [incidentError, setIncidentError] = useState('');
   const [mode, setMode] = useState<ComposerMode>('diagnose_agent');
   const [streamMode, setStreamMode] = useState(true);
   const [faultInfo, setFaultInfo] = useState<FaultInfo | null>(null);
@@ -67,7 +80,7 @@ const App: React.FC = () => {
   const turns = activeInvestigation?.turns ?? EMPTY_TURNS;
   const latestTurn = turns.at(-1);
   const lastRequest = showInvestigation
-    ? activeId && latestTurn ? investigationRequest(activeId, latestTurn) : null
+    ? activeId && latestTurn ? investigationRequest(activeId, latestTurn, activeInvestigation?.incident_context) : null
     : developerRequest;
   const currentRun = showInvestigation ? latestTurn?.run : reply.run;
   const stopping = currentRun?.status === 'stopping';
@@ -173,12 +186,17 @@ const App: React.FC = () => {
     });
   }, []);
 
+  const recoverIncidentContext = useCallback((investigationId: string, context: IncidentContext | null | undefined) => {
+    setInvestigations((previous) => withIncidentContext(previous, investigationId, context));
+  }, []);
+
   const send = async (request: SendRequest) => {
     if (abortRef.current) return;
     scrollToLatest();
     const { endpoint, messages } = request;
     const target = messages.at(-1)?.investigation;
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/purity -- send 仅由提交或重试事件调用，在此记录本轮真实开始时间。
     const startedAt = performance.now();
     abortRef.current = controller;
     const update = (change: (value: Reply) => Reply) => updateReply(target, change);
@@ -203,7 +221,8 @@ const App: React.FC = () => {
       const res = await fetch(`${API_URL}/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, collaboration: endpoint === 'diagnose_agent', mock_error: request.mockError || undefined }),
+        body: JSON.stringify({ messages, collaboration: endpoint === 'diagnose_agent',
+          incident_context: request.incidentContext, mock_error: request.mockError || undefined }),
         signal: controller.signal,
       });
       controller.signal.throwIfAborted();
@@ -211,7 +230,10 @@ const App: React.FC = () => {
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         const detail = data?.detail;
-        failure = typeof detail?.message === 'string'
+        failure = Array.isArray(detail)
+          ? { code: 'validation_error', message: detail.map((item: { loc?: string[]; msg?: string }) =>
+              `${item.loc?.slice(1).join('.') ?? '请求'}：${item.msg ?? '内容无效'}`).join('；'), retryable: false }
+          : typeof detail?.message === 'string'
           ? { code: detail.code ?? 'http_error', message: detail.message, retryable: detail.retryable === true }
           : { code: 'http_error', message: `HTTP ${res.status}`, retryable: false };
         return;
@@ -257,6 +279,12 @@ const App: React.FC = () => {
           }
           if (isTimelineEvent(evt)) {
             if (evt.type === 'step_result' && evt.name === 'budget_summary') budgetSummary = true;
+            if (evt.type === 'step_result' && evt.name === 'incident_context' && target && evt.data && typeof evt.data === 'object') {
+              const scope = evt.data as { investigation_id?: string; run_id?: string; incident_context?: IncidentContext };
+              if (scope.investigation_id === target.id && scope.run_id === target.turn_id) {
+                setInvestigations((previous) => withIncidentContext(previous, target.id, scope.incident_context));
+              }
+            }
             update((prev) => ({ ...prev, steps: applyEvent(prev.steps, evt) }));
             if (evt.type === 'approval_required') setPendingApproval(evt);
           } else if (evt.type === 'reasoning') {
@@ -318,14 +346,25 @@ const App: React.FC = () => {
   };
 
   const handleDiagnose = () => {
+    let context = activeInvestigation?.incident_context;
+    if (!activeId) {
+      try {
+        context = incidentContextFromDraft(incidentDraft);
+        setIncidentError('');
+      } catch (error) {
+        setIncidentError(error instanceof Error ? error.message : '请检查事故上下文。');
+        return;
+      }
+    }
+    // eslint-disable-next-line react-hooks/purity -- handleDiagnose 仅由表单提交事件调用，时间需要在发送时取得。
     const turn: InvestigationTurn = { ...EMPTY_REPLY, id: crypto.randomUUID(), question: prompt, sentAt: Date.now() };
     const id = activeId ?? turn.id;
     setActiveId(id);
     setInvestigations((prev) => activeId ? prev.map((investigation) => investigation.id === id
       ? { ...investigation, draft: '', turns: [...investigation.turns, turn] }
-      : investigation) : [{ id, draft: '', turns: [turn] }, ...prev]);
+      : investigation) : [{ id, draft: '', turns: [turn], incident_context: context }, ...prev]);
     setPrompt('');
-    send(investigationRequest(id, turn));
+    send(investigationRequest(id, turn, context));
   };
 
   const handleSubmit = () => {
@@ -403,6 +442,8 @@ const App: React.FC = () => {
       setPrompt('');
     }
     setActiveId(nextId);
+    setIncidentError('');
+    if (!investigation) setIncidentDraft({ ...EMPTY_INCIDENT_DRAFT });
     setShowInvestigation(true);
     setReply(EMPTY_REPLY);
     setHistory([]);
@@ -509,6 +550,11 @@ const App: React.FC = () => {
         >
           <div ref={transcriptRef} className="workspace-column flex min-h-full flex-col gap-5 py-5 sm:py-8">
             <div hidden={!showInvestigation} className="flex flex-1 flex-col gap-5">
+              {mode === 'diagnose_agent' && <IncidentContextForm
+                value={activeInvestigation ? incidentContextToDraft(activeInvestigation.incident_context) : incidentDraft}
+                onChange={(next) => { setIncidentDraft(next); setIncidentError(''); }}
+                locked={Boolean(activeInvestigation) || loading}
+                hasContext={Boolean(activeInvestigation?.incident_context)} error={incidentError} />}
               {turns.length === 0
                 ? (
                   <div className="m-auto max-w-md py-8 text-center">
@@ -548,7 +594,7 @@ const App: React.FC = () => {
                 })}
               {activeId && latestTurn && <KnowledgePanel key={activeId} apiUrl={API_URL}
                 investigationId={activeId} runId={latestTurn.id} question={turns[0]?.question ?? latestTurn.question}
-                busy={loading} onBudgetReports={recoverBudgetReports} />}
+                busy={loading} onBudgetReports={recoverBudgetReports} onIncidentContext={recoverIncidentContext} />}
             </div>
             <div hidden={showInvestigation} className="flex flex-col gap-5">
               <ThinkingBlock thinking={reply.thinking} />

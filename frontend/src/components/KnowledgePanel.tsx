@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { knowledgeRequest, type HistoricalCase, type Knowledge } from '../knowledge';
 import MemoryForm from './MemoryForm';
+import type { IncidentContext } from '../incident';
 
-export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports }: {
+export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports, onIncidentContext }: {
   apiUrl: string; investigationId: string; runId: string; question: string; busy: boolean;
   onBudgetReports?: (investigationId: string, reports: Record<string, string>) => void;
+  onIncidentContext?: (investigationId: string, context: IncidentContext | null | undefined) => void;
 }) {
   const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
   const [cases, setCases] = useState<HistoricalCase[]>([]);
@@ -24,6 +26,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
     ]).then(([state, memories]) => {
       if (controller.signal.aborted) return;
       setKnowledge(state);
+      onIncidentContext?.(investigationId, state.incident_context);
       setCases(memories.cases);
       setError('');
       const reports = state.budget_reports ?? (state.budget_report && state.usage.at(-1)?.run_id === runId
@@ -33,7 +36,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '资料暂时无法读取。');
     });
     return () => { controller.abort(); editorRequest.current?.abort(); };
-  }, [apiUrl, investigationId, runId, busy, refresh, onBudgetReports]);
+  }, [apiUrl, investigationId, runId, busy, refresh, onBudgetReports, onIncidentContext]);
 
   const editCase = async (row: HistoricalCase) => {
     editorRequest.current?.abort();
@@ -70,6 +73,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
         {!knowledge && !error && !busy && <p role="status" className="text-xs text-muted">正在读取调查资料…</p>}
         {knowledge && <>
           <p className="text-xs leading-5 text-muted">本调查模型调用 {calls} 次 · {unknown ? `总用量未知，已知 ${knownTokens} token` : `${knownTokens} token`}（含子调查与归档复核）</p>
+          {knowledge.incident_context && <p className="text-xs leading-5 text-muted">证据按各轮事故范围快照关联；所填环境、时间和发布版本仍需核对工具原文。</p>}
           {knowledge.budget_report && !onBudgetReports && <section aria-label="预算停止后的阶段性报告" className="rounded-lg border border-line bg-canvas p-3">
             <h3 className="font-medium text-foreground">已有证据的阶段性报告</h3>
             <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-6 text-body">{knowledge.budget_report}</p>
@@ -79,6 +83,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
             {knowledge.evidence.length === 0 && <p className="text-xs text-muted">尚无可归档的工具证据。</p>}
             {knowledge.evidence.map((row) => <details key={row.evidence_id} className="rounded-lg border border-line px-3 py-2 text-xs">
               <summary className="cursor-pointer break-words text-body">{row.evidence_id} · {row.source}</summary>
+              {row.incident_context && <p className="mt-2 break-words text-muted">调查范围：{row.incident_context.service ?? '服务未知'} · {row.incident_context.environment ?? '环境未知'} · {row.incident_context.release_id ?? '发布版本未知'}（用户声明）</p>}
               <pre className="mt-2 whitespace-pre-wrap break-words font-mono leading-5 text-muted">{row.observation}</pre>
             </details>)}
           </section>

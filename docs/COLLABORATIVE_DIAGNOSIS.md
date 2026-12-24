@@ -18,6 +18,57 @@ API 客户端在 `POST /api/agent/diagnose_agent` 请求中增加 `"collaboratio
 不传时保留单 Agent 路径；原有工单审批独立运行，批准工单不会触发案例归档。
 前端可通过 `VITE_AGENT_API_URL` 指定完整 Agent API 基地址，默认仍为 `http://127.0.0.1:8000/api/agent`。
 
+## 事故上下文
+
+新建调查时，可展开「事故上下文」填写服务、环境、故障时间，以及发布、请求和影响线索。
+全部留空时沿用原有纯文本调查。时间按表单显示的本机时区输入，发送前转为 UTC；错误时间窗、
+非法标签和超限内容会阻止发送。字段格式与总预算由后端 `services/agent/incident.py` 再次校验。
+
+首次提问后范围固定，追问、重试与打开历史调查自动沿用；需要修改任何已绑定字段时新开调查。
+刷新页面后，从历史列表打开对应调查即可查看已保存的范围。没有上下文字段的旧记录继续可读，
+不能通过后来补填范围给旧日志改绑环境或版本。
+
+API 仅在 `POST /api/agent/diagnose_agent` 新增可选顶层 `incident_context`，例如：
+
+```json
+{
+  "messages": [{"role": "user", "content": "排查此时间窗口内的订单超时"}],
+  "collaboration": true,
+  "incident_context": {
+    "incident_id": "INC-1234",
+    "service": "orders",
+    "environment": "production",
+    "started_at": "2026-12-24T14:00:00+08:00",
+    "ended_at": "2026-12-24T14:15:00+08:00",
+    "release_id": "release-2026.12.24",
+    "request_ids": ["req-001"],
+    "labels": {"team": "commerce"}
+  }
+}
+```
+
+`investigation_id` 是稳定的内部调查标识，`incident_id` 是可选外部事故编号。无调查标识的请求会
+由服务端分配内部标识；客户端可从既有 `step` / `step_result` 中名为 `incident_context` 的步骤取得
+调查标识、运行标识及规范化范围。该步骤的 `scope_status` 为 `user_declared`。持续追问仍使用
+原有用户消息中的 `investigation: {id, turn_id}`。
+
+请求中的非法上下文在开启 SSE 前返回 HTTP 422。已固定范围发生冲突时，流内返回
+`error(code="incident_context_conflict")` 后结束，不继续调用模型或工具。省略上下文或传 `null`
+表示沿用既有范围；首次未填的范围也固定为空。等价时区、ID 集合顺序和重复 ID 会规范化后比较。
+
+调查范围和每轮快照分别保存在新增的 `incident_contexts`、`incident_run_contexts` 关联表，
+与首条提问或运行在同一事务中保存。既有调查表和证据表不改列、不回填历史来源。
+`GET /api/agent/investigations/{id}/knowledge` 返回可空的 `incident_context`；带范围的证据附带
+`investigation_id` 与该轮 `incident_context`。无范围的旧证据继续保留原字段形状。
+
+主 Agent、只读子调查、预算收尾与归档复核共享范围。每条证据的快照用于审计关联；发给模型时
+共享范围只提供一份，避免重复元数据挤掉证据正文。有范围的单 Agent 请求同样记录证据与用量，
+但 `collaboration: false` 不启用子调查。未知环境和严重程度使用 `unknown`，其他未填事实保持缺失。
+
+上下文是用户声明的调查范围，不证明工具结果来自指定生产环境、时间窗或发布版本；
+工具查询参数不会被这些字段自动重写。当前本地靶场和已有数据源能力保持原样，现场归属与
+实际部署仍需查证；标签也不代表数据源访问授权。
+
 ## 代码位置
 
 - `services/agent/orchestrator.py`：共享运行、异步委派、历史版本刷新、统一预算。

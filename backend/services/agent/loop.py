@@ -11,6 +11,7 @@ from .registry import tool_schemas, call_tool, tool_level
 from .skills import skill_index
 from .context import build_context, message_dict
 from .evidence import unknown_citations, insufficient_citation_answer
+from .incident import IncidentContext, normalize_incident_context
 
 if TYPE_CHECKING:
     from .orchestrator import DiagnosisRuntime
@@ -134,6 +135,7 @@ async def agent_loop(
     history: Sequence[dict] = (),
     turn: list[dict] | None = None,
     runtime: "DiagnosisRuntime | None" = None,
+    incident_context: IncidentContext | dict | None = None,
 ) -> AsyncIterator[dict]:
     """手写 Agent 循环：模型决定调工具 → 执行 → 回填 → 再问，直到给结论。
 
@@ -145,7 +147,13 @@ async def agent_loop(
       content     最终答案（模型不再调工具）
       error       异常
     """
+    context_scope = normalize_incident_context(incident_context)
+    if runtime is not None and context_scope is not None and context_scope != runtime.incident_context:
+        yield {"type": "error", "code": "incident_context_conflict", "message": "调用范围与运行快照不一致。", "retryable": False}
+        return
     system_prompt = build_system_prompt()
+    if runtime is None and context_scope is not None:
+        system_prompt += context_scope.prompt_block()
     if turn is not None:
         system_prompt += f"\n{INVESTIGATION_PROMPT}"
     # 重试从本轮已有的提问和工具结果继续。

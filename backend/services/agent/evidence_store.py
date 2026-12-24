@@ -4,6 +4,8 @@ import json
 from uuid import uuid4
 
 from .storage import connect
+from .incident import IncidentContext
+from .incident_store import bind_incident_context, ensure_incident_tables, run_context, investigation_context
 
 
 class EvidenceStore:
@@ -32,21 +34,36 @@ class EvidenceStore:
                     PRIMARY KEY(run_id, task_key)
                 );
             """)
+            ensure_incident_tables(db)
 
-    def start(self, investigation_id: str, run_id: str, question: str) -> None:
+    def start(self, investigation_id: str, run_id: str, question: str,
+              incident_context: IncidentContext | dict | None = None) -> IncidentContext | None:
         with connect() as db:
+            legacy = db.execute("SELECT 1 FROM diagnosis_runs WHERE investigation_id=? LIMIT 1", (investigation_id,)).fetchone() is not None
             db.execute("INSERT OR IGNORE INTO diagnosis_runs VALUES (?, ?, ?)",
                        (run_id, investigation_id, question))
             row = db.execute("SELECT * FROM diagnosis_runs WHERE run_id=?", (run_id,)).fetchone()
             if row["investigation_id"] != investigation_id or row["question"] != question:
                 raise ValueError("运行标识已绑定其他调查或问题")
+            return bind_incident_context(db, investigation_id, run_id, incident_context, legacy=legacy)
+
+    def context(self, investigation_id: str) -> IncidentContext | None:
+        with connect() as db:
+            return investigation_context(db, investigation_id)
+
+    def run_context(self, run_id: str) -> IncidentContext | None:
+        with connect() as db:
+            return run_context(db, run_id)
 
     def capture(self, run_id: str, call_id: str, tool: str, args: dict, observation: str) -> dict:
         encoded = json.dumps(args, ensure_ascii=False, sort_keys=True)
         with connect() as db:
             db.execute("INSERT OR IGNORE INTO diagnosis_evidence VALUES (?, ?, ?, ?, ?, ?)",
                        (f"E-{uuid4().hex}", run_id, call_id, tool, encoded, observation))
-            row = db.execute("SELECT * FROM diagnosis_evidence WHERE run_id=? AND tool_call_id=?",
+            row = db.execute("""SELECT e.*, r.investigation_id, c.context AS incident_context
+                                FROM diagnosis_evidence e JOIN diagnosis_runs r USING(run_id)
+                                LEFT JOIN incident_run_contexts c USING(run_id)
+                                WHERE e.run_id=? AND e.tool_call_id=?""",
                              (run_id, call_id)).fetchone()
             if (row["tool"], row["args"], row["observation"]) != (tool, encoded, observation):
                 raise ValueError("同一证据调用不能改绑正文")
@@ -56,18 +73,27 @@ class EvidenceStore:
     def _evidence(row) -> dict:
         result = dict(row)
         result["args"] = json.loads(result["args"])
+        encoded_context = result.pop("incident_context")
+        if encoded_context is None:
+            result.pop("investigation_id")
+        else:
+            result["incident_context"] = json.loads(encoded_context)
         result["source"] = result["tool"] + " " + json.dumps(result["args"], ensure_ascii=False)
         return result
 
     def evidence(self, investigation_id: str) -> list[dict]:
         with connect() as db:
-            rows = db.execute("""SELECT e.* FROM diagnosis_evidence e JOIN diagnosis_runs r USING(run_id)
+            rows = db.execute("""SELECT e.*, r.investigation_id, c.context AS incident_context
+                                 FROM diagnosis_evidence e JOIN diagnosis_runs r USING(run_id)
+                                 LEFT JOIN incident_run_contexts c USING(run_id)
                                  WHERE r.investigation_id=? ORDER BY e.rowid""", (investigation_id,)).fetchall()
             return [self._evidence(row) for row in rows]
 
     def get(self, investigation_id: str, evidence_id: str) -> dict | None:
         with connect() as db:
-            row = db.execute("""SELECT e.* FROM diagnosis_evidence e JOIN diagnosis_runs r USING(run_id)
+            row = db.execute("""SELECT e.*, r.investigation_id, c.context AS incident_context
+                                FROM diagnosis_evidence e JOIN diagnosis_runs r USING(run_id)
+                                LEFT JOIN incident_run_contexts c USING(run_id)
                                 WHERE r.investigation_id=? AND e.evidence_id=?""",
                              (investigation_id, evidence_id)).fetchone()
             return self._evidence(row) if row else None
@@ -112,3 +138,8 @@ class EvidenceStore:
         with connect() as db:
             db.execute("INSERT OR IGNORE INTO completed_investigations VALUES (?, ?, ?)",
                        (run_id, task_key, json.dumps(result, ensure_ascii=False)))
+
+
+def evidence_for_model(row: dict) -> dict:
+    """共享范围单独注入一次，避免重复快照挤掉证据正文和子调查上下文。"""
+    return {key: value for key, value in row.items() if key != "incident_context"}

@@ -1,8 +1,12 @@
+import type { IncidentContext } from './incident';
+
 export type Evidence = {
   evidence_id: string;
   run_id: string;
   source: string;
   observation: string;
+  investigation_id?: string;
+  incident_context?: IncidentContext;
 };
 
 export type HistoricalCase = {
@@ -23,6 +27,7 @@ export type HistoricalCase = {
 };
 
 export type Knowledge = {
+  incident_context?: IncidentContext | null;
   budget_report?: string | null;
   budget_reports?: Record<string, string>;
   evidence: Evidence[];
