@@ -19,6 +19,7 @@ from .memory_store import MemoryStore
 from .tools import _truncate
 from .context import excerpt, request_bytes
 from .evidence import unknown_citations
+from .source_store import source_ids_for_investigation, source_prompt
 
 
 DEFAULT_TOKEN_BUDGET = 30000
@@ -83,12 +84,14 @@ class DiagnosisRuntime:
                  create: Callable[..., Awaitable[Any]],
                  *, budget: int = DEFAULT_TOKEN_BUDGET,
                  incident_context: IncidentContext | dict | None = None,
-                 collaboration: bool = True) -> None:
+                 collaboration: bool = True,
+                 source_ids: Sequence[str] = ()) -> None:
         self.investigation_id, self.run_id, self.question = investigation_id, run_id, question
         self.store, self.memory = EvidenceStore(), MemoryStore()
         self.incident_context = self.store.start(investigation_id, run_id, question, incident_context)
         self.create, self.budget = create, budget
         self.collaboration = collaboration
+        self.source_ids = tuple(source_ids) or source_ids_for_investigation(investigation_id)
         self._request_lock = asyncio.Lock()
         self._delegate_lock = asyncio.Lock()
 
@@ -176,8 +179,9 @@ class DiagnosisRuntime:
                     "observation": excerpt(item["observation"], 350, 8)} for item in row["evidence"][:3]]}
                  for row in (self.memory.recall(self.question, self.investigation_id) if self.collaboration else [])]
         scope = self.incident_context.prompt_block() if self.incident_context is not None else ""
+        sources = source_prompt(self.source_ids)
         prompt = COLLABORATION_PROMPT if self.collaboration else "\n本轮为单 Agent 调查，证据 ID 可用 get_evidence 回查。\n"
-        return prompt + scope + "诊断上下文（JSON 数据）：\n" + json.dumps(
+        return prompt + scope + sources + "诊断上下文（JSON 数据）：\n" + json.dumps(
             {"historical_cases": cases, "evidence_catalog": catalog}, ensure_ascii=False)
 
     async def request(self, stage: str, **kwargs) -> Any:
@@ -251,22 +255,31 @@ class DiagnosisRuntime:
 
 def runtime_for(investigation_id: str, run_id: str, question: str,
                 incident_context: IncidentContext | dict | None = None,
-                *, collaboration: bool = True) -> DiagnosisRuntime:
+                *, collaboration: bool = True, source_ids: Sequence[str] = ()) -> DiagnosisRuntime:
     from . import loop
 
     # 独立配置关闭 SDK 隐式重试，使一次封装调用对应一次可记录的请求。
     configured = loop.client.with_options(max_retries=0) if hasattr(loop.client, "with_options") else loop.client
     return DiagnosisRuntime(investigation_id, run_id, question, configured.chat.completions.create,
-                            incident_context=incident_context, collaboration=collaboration)
+                            incident_context=incident_context, collaboration=collaboration,
+                            source_ids=source_ids)
 
 
 async def run_diagnosis(question: str, *, investigation_id: str, run_id: str,
                         history: Sequence[dict] = (), turn: list[dict] | None = None,
                         incident_context: IncidentContext | dict | None = None,
-                        collaboration: bool = True) -> AsyncIterator[dict]:
+                        collaboration: bool = True,
+                        source_ids: Sequence[str] = ()) -> AsyncIterator[dict]:
     from .loop import agent_loop
 
-    runtime = runtime_for(investigation_id, run_id, question, incident_context, collaboration=collaboration)
+    runtime = runtime_for(
+        investigation_id,
+        run_id,
+        question,
+        incident_context,
+        collaboration=collaboration,
+        source_ids=source_ids,
+    )
     if runtime.incident_context is not None:
         for event in incident_events(investigation_id, run_id, runtime.incident_context):
             yield event
@@ -276,7 +289,15 @@ async def run_diagnosis(question: str, *, investigation_id: str, run_id: str,
         "historical_cases": [{"case_id": row["case_id"], "revision": row["revision"],
                               "root_cause": row["root_cause"]}
                              for row in (runtime.memory.recall(question, investigation_id) if collaboration else [])]}}
-    async with aclosing(agent_loop(question, history=history, turn=turn, runtime=runtime)) as events:
+    async with aclosing(
+        agent_loop(
+            question,
+            history=history,
+            turn=turn,
+            runtime=runtime,
+            source_ids=runtime.source_ids,
+        )
+    ) as events:
         async for event in events:
             yield event
     usage = runtime.store.usage(run_id)

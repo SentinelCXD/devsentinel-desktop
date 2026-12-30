@@ -16,7 +16,7 @@ import re
 
 from .doc_search import search_docs
 from .skills import load_skill
-from .tools import read_log, search_code, git_log, git_show, draft_ticket
+from .tools import read_log, read_authorized_log, search_code, git_log, git_show, draft_ticket
 
 # ---------- 参数模型：描述就是给模型看的工具说明 ----------
 
@@ -54,6 +54,40 @@ class ReadLogArgs(BaseModel):
             "【防截断机制】若返回结果带有截断提示且未看全，可适当调大此值；"
             "若内容过于冗杂，应考虑收窄检索范围或更换精准工具，切勿盲目无限放大。"
         )
+    )
+
+
+class ReadAuthorizedLogArgs(BaseModel):
+    """只读取当前调查已授权的单个日志来源。"""
+
+    source_id: str = Field(
+        min_length=34,
+        max_length=34,
+        description=(
+            "服务端为用户明确选择的文件生成的完整来源 ID，格式为 S- 加 32 位小写十六进制字符。"
+            "只能使用系统提供的 ID，不能传本机路径、文件名或猜测的 ID。"
+        ),
+    )
+    keywords: list[str] = Field(
+        default_factory=list,
+        description=(
+            "日志关键词，大小写不敏感的子串 OR 匹配；留空返回时间窗内的行。"
+            "未命中时换短关键词或扩大时间窗。"
+        ),
+    )
+    start: str = Field(
+        default="",
+        description="时间窗起点，如 15:00 或 2026-11-08 15:00:11；留空不限。",
+    )
+    end: str = Field(
+        default="",
+        description="时间窗终点，格式同 start；留空不限。",
+    )
+    max_lines: int = Field(
+        default=50,
+        ge=1,
+        le=200,
+        description="最多返回的原文行数；结果保留原文件行号，超出时会显式标记截断。",
     )
 
 
@@ -201,6 +235,17 @@ TOOL_REGISTRY: dict[str, dict] = {
             "3) 扩大时间窗：放宽 start 或 end 时间限制；"
             "4) 切换工具：若上述调整后仍无果，停止死磕日志，转而调用代码检索或 Git 变更工具（git_log）排查。"
         )
+    },
+    "read_authorized_log": {
+        "level": "read",
+        "func": read_authorized_log,
+        "args_model": ReadAuthorizedLogArgs,
+        "description": (
+            "读取本次调查中用户明确授权的单个日志文件，返回稳定来源 ID、文件名、"
+            "SHA-256、原文件行号和受限原文。文件授权存在时必须优先使用本工具；"
+            "不能把路径或文件名当作 source_id，也不能跨调查读取来源。"
+            "未命中、时间窗为空或来源失效时保留错误状态并调整查询，不猜测其他文件。"
+        ),
     },
     "search_code": {
         "level": "read",

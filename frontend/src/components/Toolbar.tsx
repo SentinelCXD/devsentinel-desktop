@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import type { ComposerMode } from '../type';
+import type { SourceAttachment } from '../sources';
 
 const DEVELOPER_MODES = {
   chat: { label: '普通聊天', action: '发送消息' },
@@ -27,6 +28,10 @@ export default function Toolbar({ inputRef, ...props }: {
   onStop: () => void;
   mockError: string;
   onMockErrorChange: (v: string) => void;
+  source: SourceAttachment | null;
+  sourceError: string;
+  onSourceSelected: (file: File | undefined) => void;
+  onSourceRemove: () => void;
   viewAction?: { label: string; onClick: () => void };
 }) {
   const { mode, hasInvestigation } = props;
@@ -75,6 +80,33 @@ export default function Toolbar({ inputRef, ...props }: {
           aria-label={inputLabel}
           placeholder={placeholder}
         />
+      )}
+
+      {mode === 'diagnose_agent' && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-xs">
+          <label className="min-h-8 cursor-pointer rounded-md px-2 py-1.5 text-secondary ring-1 ring-line-strong transition hover:bg-interactive has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
+            <input
+              type="file"
+              accept=".log,.txt,text/plain"
+              className="sr-only"
+              disabled={props.loading}
+              onChange={(event) => {
+                props.onSourceSelected(event.target.files?.[0]);
+                event.currentTarget.value = '';
+              }}
+            />
+            选择日志文件
+          </label>
+          {props.source && (
+            <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-accent-tint px-2 py-1.5 text-accent">
+              <span className="max-w-[min(16rem,60vw)] truncate">{props.source.name}</span>
+              <span className="text-[11px] text-muted">{Math.ceil(props.source.bytes / 1024)} KiB</span>
+              <button type="button" aria-label="移除已选择日志" onClick={props.onSourceRemove} className="px-1 text-muted hover:text-foreground">×</button>
+            </span>
+          )}
+          {props.sourceError && <span role="alert" className="text-danger">{props.sourceError}</span>}
+          {!props.source && !props.sourceError && <span className="text-subtle">只读取本次明确选择的 UTF-8 日志，最多 5 MiB</span>}
+        </div>
       )}
 
       {mode === 'chat' && (

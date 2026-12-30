@@ -11,6 +11,7 @@ from .memory_store import MemoryStore, RevisionConflict
 from .orchestrator import DEFAULT_TOKEN_BUDGET, RuntimeStopped, runtime_for, saved_evidence_report
 from .reporter import review_case
 from .rca import RCAReport, build_rca_report
+from .source_store import sources_for_investigation
 
 
 router = APIRouter(prefix="/api/agent")
@@ -51,6 +52,7 @@ async def knowledge(investigation_id: UUID):
     context = store.context(ident)
     return {"evidence": store.evidence(ident), "case": current,
             "incident_context": context.as_data() if context is not None else None,
+            "sources": sources_for_investigation(ident),
             "revisions": memory.revisions(current["case_id"]) if current else [],
             "usage": usage,
             "budget_report": reports.get(runs[-1]["run_id"]) if runs else None,

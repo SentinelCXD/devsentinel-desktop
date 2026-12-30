@@ -12,6 +12,7 @@ from .skills import skill_index
 from .context import build_context, message_dict
 from .evidence import unknown_citations, insufficient_citation_answer
 from .incident import IncidentContext, normalize_incident_context
+from .source_store import call_in_source_scope, source_prompt
 
 if TYPE_CHECKING:
     from .orchestrator import DiagnosisRuntime
@@ -22,7 +23,7 @@ MAX_OUTPUT_TOKENS = 1800
 
 BASE_PROMPT = (
     "你是 DevSentinel 故障排查 Agent。你可以调用工具排查问题："
-    "read_log 查日志证据，search_code 定位代码，git_log/git_show 查近期变更。"
+    "read_log 或 read_authorized_log 查日志证据，search_code 定位代码，git_log/git_show 查近期变更。"
     "证据足够时给出根因分析和修复建议；证据不足时继续调用工具。"
     "根因明确后，调用 draft_ticket 起草故障工单（该工具需要用户审批，被拒绝时"
     "直接以文字形式给出根因分析和修复建议即可）。"
@@ -136,6 +137,7 @@ async def agent_loop(
     turn: list[dict] | None = None,
     runtime: "DiagnosisRuntime | None" = None,
     incident_context: IncidentContext | dict | None = None,
+    source_ids: Sequence[str] = (),
 ) -> AsyncIterator[dict]:
     """手写 Agent 循环：模型决定调工具 → 执行 → 回填 → 再问，直到给结论。
 
@@ -154,6 +156,8 @@ async def agent_loop(
     system_prompt = build_system_prompt()
     if runtime is None and context_scope is not None:
         system_prompt += context_scope.prompt_block()
+    if source_ids:
+        system_prompt += source_prompt(source_ids)
     if turn is not None:
         system_prompt += f"\n{INVESTIGATION_PROMPT}"
     # 重试从本轮已有的提问和工具结果继续。
@@ -349,7 +353,7 @@ async def agent_loop(
                 coro = mcp_manager.call(name, args)
             # 否则走本地工具，丢进线程池并发执行
             else:
-                coro = asyncio.to_thread(call_tool, name, args)
+                coro = asyncio.to_thread(call_in_source_scope, source_ids, call_tool, name, args)
             prep.append({"tc": tc, "coro": coro, "record_evidence": level == "read", "args": args})
 
         # -------------------------------------------------------------

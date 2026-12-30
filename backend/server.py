@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from starlette.types import Send
 
 # 引入Pydantic BaseModel  用于数据验证和序列化
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 # 引入HTTPException  用于非流式接口返回带状态码的错误
 from fastapi import HTTPException
 # 引入LLM模块，对应 backend/services/llm/（包），实际执行的是其中的 __init__.py
@@ -29,6 +29,11 @@ from services.agent.incident import IncidentContext
 # 人工审批：agent_loop 挂起时的唤醒入口
 from services.agent.loop import resolve_approval
 from services.agent.knowledge_api import router as knowledge_router
+from services.agent.source_store import (
+    MAX_SOURCE_BYTES,
+    register_sources,
+    source_ids_for_investigation,
+)
 
 # 引入LLM模型
 from services.llm.models import FaultInfo
@@ -93,8 +98,35 @@ class ChatRequest(BaseModel):
     stop: str | list[str] | None = None
 
 
+class SourceAttachment(BaseModel):
+    """用户明确选择并交给本机调查的单个 UTF-8 文本来源。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=255, description="文件名，仅用于展示，不是可执行路径")
+    content: str = Field(description="文件 UTF-8 文本内容，服务端按字节和行数再次限制")
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("文件内容不能包含 NUL 字符")
+        try:
+            size = len(value.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise ValueError("文件内容包含无法编码的字符") from exc
+        if size > MAX_SOURCE_BYTES:
+            raise ValueError(f"单个文件不能超过 {MAX_SOURCE_BYTES // (1024 * 1024)} MiB")
+        return value
+
+
 class DiagnosisRequest(ChatRequest):
     incident_context: IncidentContext | None = None
+    sources: list[SourceAttachment] = Field(
+        default_factory=list,
+        max_length=4,
+        description="本次调查用户明确选择的日志文件；后续追问沿用已绑定来源。",
+    )
 
 
 # DeepSeek 流式响应
@@ -220,32 +252,86 @@ async def diagnose_agent(req: DiagnosisRequest):
     message = next((m for m in reversed(req.messages) if m.get("role") == "user"), {"content": ""})
     user_input = message["content"]
     incident_context = getattr(req, "incident_context", None)
+    uploaded_sources = getattr(req, "sources", ())
 
     async def gen():
         try:
+            metadata = message.get("investigation")
+            valid_metadata = False
+            source_owner = None
+            if isinstance(metadata, dict):
+                from uuid import UUID
+
+                try:
+                    investigation_uuid = UUID(str(metadata.get("id")))
+                    turn_uuid = UUID(str(metadata.get("turn_id")))
+                    valid_metadata = investigation_uuid.version == 4 and turn_uuid.version == 4
+                    if valid_metadata:
+                        source_owner = str(investigation_uuid)
+                except (AttributeError, ValueError):
+                    valid_metadata = False
+
+            if uploaded_sources and isinstance(metadata, dict) and not valid_metadata:
+                # 不为无效调查标识写入孤立来源，调查本身仍返回原有 invalid 错误。
+                source_ids = ()
+            elif source_owner is None and (req.collaboration or incident_context is not None or uploaded_sources):
+                from uuid import uuid4
+
+                source_owner = str(uuid4())
+
+            if source_owner is not None and uploaded_sources:
+                register_sources(
+                    source_owner,
+                    [source.model_dump() for source in uploaded_sources],
+                )
+            if source_owner is not None:
+                source_ids = source_ids_for_investigation(source_owner)
+            else:
+                source_ids = ()
+
             if "investigation" in message:
                 events = investigate(user_input, message["investigation"], collaboration=req.collaboration,
-                                     incident_context=incident_context)
+                                     incident_context=incident_context, source_ids=source_ids)
             elif req.collaboration:
                 from uuid import uuid4
                 from services.agent.orchestrator import run_diagnosis
 
-                ident = str(uuid4())
-                events = run_diagnosis(user_input, investigation_id=ident, run_id=ident,
-                                       incident_context=incident_context)
+                ident = source_owner or str(uuid4())
+                events = run_diagnosis(
+                    user_input,
+                    investigation_id=ident,
+                    run_id=ident,
+                    incident_context=incident_context,
+                    source_ids=source_ids,
+                )
             elif incident_context is not None:
                 from uuid import uuid4
 
-                ident = str(uuid4())
+                ident = source_owner or str(uuid4())
                 events = investigate(user_input, {"id": ident, "turn_id": ident},
-                                     incident_context=incident_context)
+                                     incident_context=incident_context, source_ids=source_ids)
+            elif uploaded_sources:
+                from uuid import uuid4
+
+                ident = source_owner or str(uuid4())
+                events = investigate(
+                    user_input,
+                    {"id": ident, "turn_id": ident},
+                    collaboration=False,
+                    source_ids=source_ids,
+                )
             else:
                 events = agent_loop(user_input)
             async with aclosing(events):
                 async for event in events:
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', **translate(e).to_dict()}, ensure_ascii=False)}\n\n"
+            error = (
+                {"type": "error", "code": "source_invalid", "message": str(e), "retryable": False}
+                if isinstance(e, ValueError)
+                else {"type": "error", **translate(e).to_dict()}
+            )
+            yield f"data: {json.dumps(error, ensure_ascii=False)}\n\n"
         yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
 
     return _AgentStreamResponse(gen(), media_type="text/event-stream")

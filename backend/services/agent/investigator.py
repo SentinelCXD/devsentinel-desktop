@@ -11,13 +11,16 @@ from .context import build_context, message_dict
 from .evidence_store import evidence_for_model
 from .registry import TOOL_REGISTRY, call_tool, tool_schemas
 from .tools import _truncate
+from .source_store import call_in_source_scope, source_prompt
 from services.llm.client import provider
 
 if TYPE_CHECKING:
     from .orchestrator import DiagnosisRuntime
 
 
-READ_TOOLS = frozenset({"read_log", "search_code", "git_log", "git_show", "search_docs", "load_skill"})
+READ_TOOLS = frozenset({
+    "read_log", "read_authorized_log", "search_code", "git_log", "git_show", "search_docs", "load_skill"
+})
 MAX_STEPS = 4
 TIMEOUT_SECONDS = 45
 
@@ -42,7 +45,7 @@ async def investigate_task(runtime: "DiagnosisRuntime", goal: str, selected: lis
             "incident_context 是用户声明的调查范围，不是已验证证据；工具结果仍需核对所属环境、时间和发布。"
             "结束时只输出 JSON：status(candidate或insufficient)、summary、evidence_ids、gaps。"
             "summary 最多1400字，evidence_ids 最多8项，gaps 最多6项且每项最多200字。"
-        )}, {"role": "user", "content": json.dumps({
+        ) + source_prompt(runtime.source_ids)}, {"role": "user", "content": json.dumps({
             "goal": goal,
             "incident_context": runtime.incident_context.as_data() if runtime.incident_context is not None else None,
             "current_evidence": [evidence_for_model(row) for row in selected],
@@ -77,7 +80,9 @@ async def investigate_task(runtime: "DiagnosisRuntime", goal: str, selected: lis
                         output = "[提示] 已执行相同调用，请换策略或说明缺口"
                     else:
                         seen.add(signature)
-                        output = await asyncio.to_thread(call_tool, name, args)
+                        output = await asyncio.to_thread(
+                            call_in_source_scope, runtime.source_ids, call_tool, name, args
+                        )
                         row = runtime.observe(call["id"], name, args, output)
                         valid_ids.add(row["evidence_id"])
                         output = _truncate(f"evidence_id: {row['evidence_id']}\n{output}".splitlines(), 80)

@@ -5,13 +5,14 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-from typing import AsyncIterator, Iterator
+from typing import AsyncIterator, Iterator, Sequence
 from uuid import UUID
 
 from .context import request_bytes
 from .incident import IncidentContext, normalize_incident_context
 from .incident_store import bind_incident_context, ensure_incident_tables, IncidentContextConflict, incident_events
 from .loop import CONTEXT_MAX_BYTES, agent_loop
+from .source_store import source_ids_for_investigation, source_scope
 
 
 _running: set[UUID] = set()
@@ -53,7 +54,8 @@ def _error(code: str, message: str, retryable: bool = False) -> dict:
 
 
 async def investigate(question: str, metadata: object, *, collaboration: bool = False,
-                      incident_context: IncidentContext | dict | None = None) -> AsyncIterator[dict]:
+                      incident_context: IncidentContext | dict | None = None,
+                      source_ids: Sequence[str] = ()) -> AsyncIterator[dict]:
     """仅接受桌面端的调查和提问标识，工具记录始终由服务端填入。"""
     try:
         if not isinstance(metadata, dict):
@@ -121,18 +123,27 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
             if collaboration or context is not None:
                 from .orchestrator import run_diagnosis
 
+                authorized_ids = tuple(source_ids) or source_ids_for_investigation(case_key)
                 stream = run_diagnosis(question, investigation_id=case_key, run_id=turn_key,
                                        history=history, turn=turn, incident_context=context,
-                                       collaboration=collaboration)
+                                       collaboration=collaboration, source_ids=authorized_ids)
             else:
-                stream = agent_loop(question, history=history, turn=turn, incident_context=context)
-            async with aclosing(stream) as events:
-                async for event in events:
-                    if len(turn) != saved_length:
-                        # 工具调用和回填作为完整一组保存，客户端收到事件时已可恢复。
-                        _save_turn(db, case_key, turn_key, turn)
-                        saved_length = len(turn)
-                    yield event
+                authorized_ids = tuple(source_ids) or source_ids_for_investigation(case_key)
+                stream = agent_loop(
+                    question,
+                    history=history,
+                    turn=turn,
+                    incident_context=context,
+                    source_ids=authorized_ids,
+                )
+            with source_scope(authorized_ids):
+                async with aclosing(stream) as events:
+                    async for event in events:
+                        if len(turn) != saved_length:
+                            # 工具调用和回填作为完整一组保存，客户端收到事件时已可恢复。
+                            _save_turn(db, case_key, turn_key, turn)
+                            saved_length = len(turn)
+                        yield event
     except IncidentContextConflict as exc:
         yield _error("incident_context_conflict", str(exc))
     except (OSError, sqlite3.Error, json.JSONDecodeError):

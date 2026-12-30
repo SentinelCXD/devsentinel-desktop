@@ -1,5 +1,15 @@
 import type { IncidentContext } from './incident';
 
+export type AuthorizedSource = {
+  source_id: string;
+  investigation_id: string;
+  name: string;
+  sha256: string;
+  bytes: number;
+  lines: number;
+  created_at: string;
+};
+
 export type Evidence = {
   evidence_id: string;
   run_id: string;
@@ -51,6 +61,7 @@ export type RCAReport = {
 
 export type Knowledge = {
   incident_context?: IncidentContext | null;
+  sources?: AuthorizedSource[];
   budget_report?: string | null;
   budget_reports?: Record<string, string>;
   evidence: Evidence[];

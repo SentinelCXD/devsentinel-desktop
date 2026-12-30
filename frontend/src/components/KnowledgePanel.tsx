@@ -79,6 +79,17 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
         {knowledge && <>
           <p className="text-xs leading-5 text-muted">本调查模型调用 {calls} 次 · {unknown ? `总用量未知，已知 ${knownTokens} token` : `${knownTokens} token`}（含子调查与归档复核）</p>
           {knowledge.incident_context && <p className="text-xs leading-5 text-muted">证据按各轮事故范围快照关联；所填环境、时间和发布版本仍需核对工具原文。</p>}
+          {(knowledge.sources?.length ?? 0) > 0 && <section aria-label="授权来源" className="rounded-lg border border-line bg-canvas p-3">
+            <h3 className="font-medium text-foreground">本调查授权来源 · {knowledge.sources?.length}</h3>
+            <div className="mt-2 space-y-2">
+              {knowledge.sources?.map((source) => (
+                <div key={source.source_id} className="text-xs leading-5 text-secondary">
+                  <p className="break-words">{source.source_id} · {source.name}</p>
+                  <p className="text-muted">{source.lines} 行 · {Math.ceil(source.bytes / 1024)} KiB · SHA-256 {source.sha256.slice(0, 12)}…</p>
+                </div>
+              ))}
+            </div>
+          </section>}
           {rca && <section aria-label="RCA 结论" className="space-y-3 rounded-lg border border-line bg-canvas p-3">
             <div className="flex items-center justify-between gap-3">
               <h3 className="font-medium text-foreground">RCA 结论</h3>

@@ -5,6 +5,8 @@
 """
 from pathlib import Path
 
+from services.agent.source_store import get_source, has_authorized_sources
+
 # 故障靶场目录
 LAB_DIR = Path(__file__).parent.parent.parent / "fault_lab"
 LOG_DIR = LAB_DIR / "logs"
@@ -56,6 +58,35 @@ def _search(lines: list[str], kw: list[str], max_lines: int) -> tuple[str, int] 
         return None
     ordered = sorted(hit)
     return _truncate([lines[i] for i in ordered], max_lines), len(matched)
+
+
+def _search_numbered(
+    indexed_lines: list[tuple[int, str]], kw: list[str], max_lines: int
+) -> tuple[str, int] | None:
+    """在保留原始行号的日志片段中检索。"""
+
+    hit: set[int] = set()
+    matched: set[str] = set()
+    for index, (_, line) in enumerate(indexed_lines):
+        low = line.lower()
+        line_kws = [item for item in kw if item in low]
+        if line_kws:
+            matched.update(line_kws)
+            for current in range(
+                max(0, index - CONTEXT_LINES),
+                min(len(indexed_lines), index + CONTEXT_LINES + 1),
+            ):
+                hit.add(current)
+    if not hit:
+        return None
+    ordered = sorted(hit)
+    return (
+        _truncate(
+            [f"{indexed_lines[index][0]:>6}: {indexed_lines[index][1]}" for index in ordered],
+            max_lines,
+        ),
+        len(matched),
+    )
 
 
 def grep_logs(service: str, keywords: list[str], max_lines: int = MAX_LINES) -> str:
@@ -125,6 +156,11 @@ def read_log(service: str = "",
     跨文件搜索时附带其他命中文件列表——模型才知道还有哪些日志可查。
     所有参数可缺省：service 空 = 全目录搜索，keywords 空 = 时间窗内全部行。
     """
+    if has_authorized_sources():
+        return (
+            "[错误] 当前调查已绑定授权日志来源，请使用 read_authorized_log 并传入 "
+            "source_id；不能从未授权目录读取日志"
+        )
     # ① 服务过滤：选候选文件
     primary = LOG_DIR / f"{service}.log" if service else None
     if primary and primary.exists():
@@ -183,6 +219,57 @@ def read_log(service: str = "",
             names = ", ".join(f"{r['name']} ({r['score']}/{len(kw)})" for r in others)
             out += f"\n[其他命中文件: {names}]"
     return out
+
+
+def read_authorized_log(
+    source_id: str,
+    keywords: list[str] | None = None,
+    start: str = "",
+    end: str = "",
+    max_lines: int = MAX_LINES,
+) -> str:
+    """只读取当前调查明确授权的来源，并保留原文件行号。
+
+    source_id 由服务端注册用户选择的文件后生成。工具不接受路径，结果包含
+    来源 ID、文件名、SHA-256 和 ``文件行号: 原文``，便于前端和报告回查。
+    """
+
+    try:
+        source = get_source(source_id)
+        if source is None:
+            return "[错误] source_id 不存在、未授权或格式无效，不能读取该来源"
+        raw_lines = source["content"].splitlines()
+        indexed = [
+            (index, line)
+            for index, line in enumerate(raw_lines, start=1)
+            if _in_window(line, start, end)
+        ]
+        kw = [item.lower() for item in (keywords or []) if isinstance(item, str)]
+        if kw:
+            result = _search_numbered(indexed, kw, max_lines)
+            if result is None:
+                return (
+                    f"[未命中] 来源 ID: {source_id}（{source['name']}）在指定范围内"
+                    f"未命中关键词 {keywords}，可换关键词或扩大时间窗"
+                )
+            snippet, score = result
+        else:
+            if not indexed:
+                return (
+                    f"[无日志] 来源 ID: {source_id}（{source['name']}）"
+                    f"在时间窗 {start}~{end} 内无日志行"
+                )
+            snippet, score = _truncate(
+                [f"{index:>6}: {line}" for index, line in indexed], max_lines
+            ), 0
+        header = (
+            f"[来源 ID: {source_id} | 文件: {source['name']} | "
+            f"SHA-256: {source['sha256']} | 时间窗: {start or '-∞'}~{end or '+∞'} | "
+            f"命中关键词: {score}/{len(kw)} | 总行数: {source['lines']}]"
+        )
+        return f"{header}\n{snippet}"
+    except Exception as exc:
+        return f"[错误] 授权日志读取失败: {type(exc).__name__}: {str(exc)[:300]}"
 
 CODE_CONTEXT_LINES = 3  # 代码命中行前后各带 3 行（比日志多，代码要上下文才能看懂）
 
