@@ -26,6 +26,29 @@ export type HistoricalCase = {
   evidence: Evidence[];
 };
 
+export type RCAAssertion = {
+  kind: 'fact' | 'hypothesis';
+  status: 'observed' | 'candidate' | 'confirmed' | 'contradicted';
+  text: string;
+  evidence_ids: string[];
+};
+
+export type RCAReport = {
+  schema_version: '1';
+  investigation_id: string;
+  run_id: string | null;
+  status: 'unconfirmed' | 'confirmed' | 'retracted';
+  summary: string;
+  latest_answer: string;
+  assertions: RCAAssertion[];
+  evidence: { evidence_id: string; run_id: string; tool: string; source: string; excerpt: string }[];
+  citation_status: 'none' | 'valid' | 'invalid';
+  invalid_evidence_ids: string[];
+  gaps: string[];
+  next_steps: string[];
+  generated_at: string;
+};
+
 export type Knowledge = {
   incident_context?: IncidentContext | null;
   budget_report?: string | null;
@@ -34,6 +57,7 @@ export type Knowledge = {
   case: HistoricalCase | null;
   revisions: HistoricalCase[];
   usage: { run_id: string; known_total_tokens: number; total_tokens: number | null; sdk_requests: number }[];
+  rca_report?: RCAReport;
 };
 
 export async function knowledgeRequest<T>(url: string, init?: RequestInit): Promise<T> {

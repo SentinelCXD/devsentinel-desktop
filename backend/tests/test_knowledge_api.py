@@ -66,6 +66,10 @@ def test_real_sse_entry_captures_current_evidence_and_reports_usage_without_arch
     state = client.get(f"/api/agent/investigations/{ident}/knowledge").json()
     assert len(state["evidence"]) == 1 and state["case"] is None
     assert state["evidence"][0]["evidence_id"] in requests[-1]["messages"][0]["content"]
+    assert state["rca_report"]["status"] == "unconfirmed"
+    assert state["rca_report"]["evidence"][0]["evidence_id"] == state["evidence"][0]["evidence_id"]
+    direct = client.get(f"/api/agent/investigations/{ident}/rca?run_id={ident}")
+    assert direct.status_code == 200 and direct.json()["run_id"] == ident
     assert client.get("/api/agent/memory").json() == {"cases": []}
 
 

@@ -10,6 +10,7 @@ from .evidence_store import EvidenceStore
 from .memory_store import MemoryStore, RevisionConflict
 from .orchestrator import DEFAULT_TOKEN_BUDGET, RuntimeStopped, runtime_for, saved_evidence_report
 from .reporter import review_case
+from .rca import RCAReport, build_rca_report
 
 
 router = APIRouter(prefix="/api/agent")
@@ -53,7 +54,15 @@ async def knowledge(investigation_id: UUID):
             "revisions": memory.revisions(current["case_id"]) if current else [],
             "usage": usage,
             "budget_report": reports.get(runs[-1]["run_id"]) if runs else None,
-            "budget_reports": reports}
+            "budget_reports": reports,
+            "rca_report": build_rca_report(ident, runs[-1]["run_id"] if runs else None).model_dump(mode="json")}
+
+
+@router.get("/investigations/{investigation_id}/rca", response_model=RCAReport)
+async def rca_report(investigation_id: UUID, run_id: UUID | None = None):
+    """读取确定性 RCA 报告；刷新不会触发模型调用。"""
+
+    return build_rca_report(str(investigation_id), str(run_id) if run_id else None).model_dump(mode="json")
 
 
 @router.get("/memory")

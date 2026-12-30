@@ -60,6 +60,11 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
   const knownTokens = usage.reduce((sum, row) => sum + row.known_total_tokens, 0);
   const calls = usage.reduce((sum, row) => sum + row.sdk_requests, 0);
   const unknown = usage.some((row) => row.total_tokens === null);
+  const rca = knowledge?.rca_report;
+  const rcaStatus = rca?.status === 'confirmed' ? '已确认归档'
+    : rca?.status === 'retracted' ? '已撤回' : '待验证';
+  const rcaStatusClass = rca?.status === 'confirmed' ? 'text-success'
+    : rca?.status === 'retracted' ? 'text-danger' : 'text-warning';
 
   return (
     <details className="rounded-xl border border-line bg-surface px-4 py-3 text-sm">
@@ -74,6 +79,44 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
         {knowledge && <>
           <p className="text-xs leading-5 text-muted">本调查模型调用 {calls} 次 · {unknown ? `总用量未知，已知 ${knownTokens} token` : `${knownTokens} token`}（含子调查与归档复核）</p>
           {knowledge.incident_context && <p className="text-xs leading-5 text-muted">证据按各轮事故范围快照关联；所填环境、时间和发布版本仍需核对工具原文。</p>}
+          {rca && <section aria-label="RCA 结论" className="space-y-3 rounded-lg border border-line bg-canvas p-3">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-medium text-foreground">RCA 结论</h3>
+              <span className={`text-xs font-medium ${rcaStatusClass}`}>{rcaStatus}</span>
+            </div>
+            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-body">{rca.summary}</p>
+            {rca.citation_status === 'invalid' && (
+              <p role="alert" className="text-xs leading-5 text-danger">
+                有无法回查的引用：{rca.invalid_evidence_ids.join('、')}。该回复不能作为已确认根因。
+              </p>
+            )}
+            {rca.assertions.filter((item) => item.kind === 'hypothesis').map((item, index) => (
+              <div key={`${item.status}-${index}`} className="rounded-md border border-line px-2.5 py-2 text-xs">
+                <p className="font-medium text-subtle">
+                  {item.status === 'confirmed' ? '已确认假设' : item.status === 'contradicted' ? '已撤回假设' : '候选假设'}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap break-words leading-5 text-secondary">{item.text}</p>
+                {item.evidence_ids.length > 0 && (
+                  <p className="mt-1 text-muted">
+                    证据：
+                    {item.evidence_ids.map((id) => <a key={id} href={`#evidence-${id}`} className="ml-1 underline">{id}</a>)}
+                  </p>
+                )}
+              </div>
+            ))}
+            {rca.gaps.length > 0 && <div>
+              <p className="text-xs font-medium text-subtle">缺口</p>
+              <ul className="mt-1 list-disc space-y-1 pl-4 text-xs leading-5 text-secondary">
+                {rca.gaps.map((gap) => <li key={gap}>{gap}</li>)}
+              </ul>
+            </div>}
+            {rca.next_steps.length > 0 && <div>
+              <p className="text-xs font-medium text-subtle">下一步验证</p>
+              <ol className="mt-1 list-decimal space-y-1 pl-4 text-xs leading-5 text-secondary">
+                {rca.next_steps.map((step) => <li key={step}>{step}</li>)}
+              </ol>
+            </div>}
+          </section>}
           {knowledge.budget_report && !onBudgetReports && <section aria-label="预算停止后的阶段性报告" className="rounded-lg border border-line bg-canvas p-3">
             <h3 className="font-medium text-foreground">已有证据的阶段性报告</h3>
             <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-6 text-body">{knowledge.budget_report}</p>
@@ -81,7 +124,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
           <section aria-label="本次现场证据" className="space-y-2">
             <h3 className="font-medium text-foreground">本次现场证据 · {knowledge.evidence.length}</h3>
             {knowledge.evidence.length === 0 && <p className="text-xs text-muted">尚无可归档的工具证据。</p>}
-            {knowledge.evidence.map((row) => <details key={row.evidence_id} className="rounded-lg border border-line px-3 py-2 text-xs">
+            {knowledge.evidence.map((row) => <details id={`evidence-${row.evidence_id}`} key={row.evidence_id} className="rounded-lg border border-line px-3 py-2 text-xs">
               <summary className="cursor-pointer break-words text-body">{row.evidence_id} · {row.source}</summary>
               {row.incident_context && <p className="mt-2 break-words text-muted">调查范围：{row.incident_context.service ?? '服务未知'} · {row.incident_context.environment ?? '环境未知'} · {row.incident_context.release_id ?? '发布版本未知'}（用户声明）</p>}
               <pre className="mt-2 whitespace-pre-wrap break-words font-mono leading-5 text-muted">{row.observation}</pre>
