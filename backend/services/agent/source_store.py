@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
@@ -77,13 +77,14 @@ def _validate_source(name: object, content: object) -> tuple[str, str, int, int,
     return display_name, content, byte_size, line_count, digest
 
 
-def register_sources(investigation_id: str, sources: Sequence[dict]) -> list[dict]:
-    """将用户选择的来源绑定到调查，重复上传相同内容时复用来源 ID。"""
+def register_sources(investigation_id: str, sources: Sequence[dict], *,
+                     connection: sqlite3.Connection | None = None) -> list[dict]:
+    """与新轮次共用事务，避免附件保存失败后重试丢失原始来源。"""
 
     if len(sources) > MAX_SOURCE_COUNT:
         raise ValueError(f"一次最多授权 {MAX_SOURCE_COUNT} 个文件")
     validated = [_validate_source(item.get("name"), item.get("content")) for item in sources]
-    with connect() as db:
+    with (connect() if connection is None else nullcontext(connection)) as db:
         ensure_source_tables(db)
         result = []
         for display_name, content, byte_size, line_count, digest in validated:

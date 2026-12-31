@@ -12,6 +12,7 @@ from .orchestrator import DEFAULT_TOKEN_BUDGET, RuntimeStopped, runtime_for, sav
 from .reporter import review_case
 from .rca import RCAReport, build_rca_report
 from .source_store import sources_for_investigation
+from .run_store import RunStore
 
 
 router = APIRouter(prefix="/api/agent")
@@ -50,6 +51,7 @@ async def knowledge(investigation_id: UUID):
     reports = {row["run_id"]: saved_evidence_report(store, ident, row["run_id"]) for row in usage
                if row["usage_complete"] and row["known_total_tokens"] >= DEFAULT_TOKEN_BUDGET}
     context = store.context(ident)
+    runs_state = RunStore().list(ident)
     return {"evidence": store.evidence(ident), "case": current,
             "incident_context": context.as_data() if context is not None else None,
             "sources": sources_for_investigation(ident),
@@ -57,6 +59,7 @@ async def knowledge(investigation_id: UUID):
             "usage": usage,
             "budget_report": reports.get(runs[-1]["run_id"]) if runs else None,
             "budget_reports": reports,
+            "runs": runs_state,
             "rca_report": build_rca_report(ident, runs[-1]["run_id"] if runs else None).model_dump(mode="json")}
 
 

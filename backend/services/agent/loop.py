@@ -2,6 +2,7 @@ import asyncio
 import json
 import uuid
 import logging
+from functools import partial
 from typing import TYPE_CHECKING, Any, AsyncIterator, Sequence
 
 from services.llm.client import client, provider
@@ -67,6 +68,7 @@ def build_system_prompt() -> str:
 # /api/agent/approve 端点调 resolve_approval 唤醒——SSE 流不结束，
 # 前端在时间线上渲染"待审批"节点，用户点批准/拒绝后循环继续。
 _pending_approvals: dict[str, asyncio.Future] = {}
+_pending_approval_runs: dict[str, str] = {}
 
 APPROVAL_TIMEOUT = 300  # 秒；超时视为拒绝，防止用户不操作导致 SSE 永久挂起
 
@@ -76,11 +78,19 @@ def resolve_approval(approval_id: str, approved: bool) -> bool:
     fut = _pending_approvals.pop(approval_id, None)
     if fut is None or fut.done():
         return False
+    run_id = _pending_approval_runs.pop(approval_id, None)
+    if run_id is not None:
+        from .run_store import RunStore
+
+        if not RunStore().resolve_approval(approval_id):
+            return False
+        RunStore().mark_running_after_approval(run_id)
     fut.set_result(approved)
     return True
 
 
-def create_approval(name: str, args: dict, level: str, tool_call_id: str | None = None):
+def create_approval(name: str, args: dict, level: str, tool_call_id: str | None = None,
+                    run_id: str | None = None):
     """注册一个待审批项：返回 (approval_required 事件, 等决议的 Future)。
 
     agent_loop 和联调注入流（server.py mock_approval）共用同一套
@@ -89,6 +99,11 @@ def create_approval(name: str, args: dict, level: str, tool_call_id: str | None 
     approval_id = uuid.uuid4().hex[:12]
     fut = asyncio.get_running_loop().create_future()
     _pending_approvals[approval_id] = fut
+    if run_id is not None:
+        from .run_store import RunStore
+
+        _pending_approval_runs[approval_id] = run_id
+        RunStore().register_approval(run_id, approval_id)
     evt = {
         "type": "approval_required",
         "approval_id": approval_id,
@@ -109,9 +124,27 @@ async def await_approval(fut: asyncio.Future, approval_id: str) -> bool:
     try:
         return await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT)
     except asyncio.TimeoutError:
+        run_id = _pending_approval_runs.get(approval_id)
+        if run_id is not None:
+            from .run_store import RunStore
+
+            RunStore().resolve_approval(approval_id, state="expired")
         return False
     finally:
         _pending_approvals.pop(approval_id, None)
+        _pending_approval_runs.pop(approval_id, None)
+
+
+def invalidate_approvals_for_run(run_id: str) -> None:
+    """停止运行时唤醒并移除本进程内的审批 Future。"""
+
+    for approval_id, owner in list(_pending_approval_runs.items()):
+        if owner != run_id:
+            continue
+        fut = _pending_approvals.pop(approval_id, None)
+        _pending_approval_runs.pop(approval_id, None)
+        if fut is not None and not fut.done():
+            fut.set_result(False)
 
 
 def _call_signature(name: str, arguments: str) -> tuple[str, Any]:
@@ -129,6 +162,33 @@ def _call_signature(name: str, arguments: str) -> tuple[str, Any]:
     return f"{name}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}", args
 
 
+async def _execute_tool(name: str, args: dict, source_ids: Sequence[str],
+                        receipt_run_id: str | None) -> str:
+    """等整组工具真正开始执行再领取回执，避免准备阶段停止留下虚假的执行记录。"""
+
+    from .run_store import RunStore
+
+    action_key = None
+    if receipt_run_id is not None:
+        action = RunStore().claim_action(receipt_run_id, name, args)
+        if action["state"] == "claimed":
+            action_key = action["action_key"]
+        elif action["state"] != "untracked":
+            return action["result"]
+
+    # 本地函数放在线程池，远程 MCP 调用直接等待。取消或异常时未取得回执，
+    # 保留 executing，恢复时必须人工核查，不能假定外部动作没有发生。
+    if name.startswith(MCP_PREFIX):
+        result = await mcp_manager.call(name, args)
+    else:
+        result = await asyncio.to_thread(call_in_source_scope, source_ids, call_tool, name, args)
+    if not isinstance(result, str):
+        result = str(result)
+    if receipt_run_id is not None and action_key is not None:
+        RunStore().complete_action(receipt_run_id, action_key, result)
+    return result
+
+
 async def agent_loop(
     question: str,
     max_steps: int = 10,
@@ -138,6 +198,7 @@ async def agent_loop(
     runtime: "DiagnosisRuntime | None" = None,
     incident_context: IncidentContext | dict | None = None,
     source_ids: Sequence[str] = (),
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """手写 Agent 循环：模型决定调工具 → 执行 → 回填 → 再问，直到给结论。
 
@@ -149,6 +210,7 @@ async def agent_loop(
       content     最终答案（模型不再调工具）
       error       异常
     """
+    run_id = run_id or (runtime.run_id if runtime is not None else None)
     context_scope = normalize_incident_context(incident_context)
     if runtime is not None and context_scope is not None and context_scope != runtime.incident_context:
         yield {"type": "error", "code": "incident_context_conflict", "message": "调用范围与运行快照不一致。", "retryable": False}
@@ -174,6 +236,17 @@ async def agent_loop(
     TOKEN_BUDGET = 30000      # 本次诊断的累计用量阈值；响应后检查，非严格硬上限
 
     for step in range(max_steps):          # 步数上限：防止死循环/烧钱
+        if run_id is not None:
+            from .run_store import RunStore
+
+            if RunStore().should_stop(run_id):
+                yield {
+                    "type": "error",
+                    "code": "run_stopped",
+                    "message": "本轮已停止，已保留此前取得的调查资料。",
+                    "retryable": True,
+                }
+                return
         yield {
             "type": "step",
             "name": f"round_{step + 1}",
@@ -290,7 +363,8 @@ async def agent_loop(
         # 阶段 1：串行准备——发事件、去重、解析参数、构造并发任务
         # 去重必须在这里完成：等结果回来再标记，同轮的重复调用就都执行了
         # -------------------------------------------------------------
-        prep: list[dict] = []  # 每个 tc 一项：execute 带 coro，shortcut 带预计算 result
+        # 延迟创建协程，后面的工具仍在等候审批时，整组都可以安全停止。
+        prep: list[dict] = []
         for tc in msg.tool_calls:
             # 先把所有 tool_call 事件发出去：前端时间线上它们会同时进入"执行中"
             yield {
@@ -320,7 +394,7 @@ async def agent_loop(
 
             name = tc.function.name
             if runtime is not None and name in {"delegate_investigation", "get_evidence"}:
-                prep.append({"tc": tc, "coro": runtime.call(name, args)})
+                prep.append({"tc": tc, "execute": partial(runtime.call, name, args)})
                 continue
             # 权限分级（HITL）：read 直接执行；write/danger 先请求人工审批。
             # MCP 工具的级别来自 server 的 annotations（client.py connect 时提取），
@@ -331,7 +405,7 @@ async def agent_loop(
                 else tool_level(name)
             )
             if level != "read":
-                evt, fut = create_approval(name, args, level, tool_call_id=tc.id)
+                evt, fut = create_approval(name, args, level, tool_call_id=tc.id, run_id=run_id)
                 yield evt
                 # 挂起整个 agent_loop：SSE 流保持打开，等前端 approve 端点唤醒
                 approved = await await_approval(fut, evt["approval_id"])
@@ -346,15 +420,18 @@ async def agent_loop(
                     })
                     continue
 
-            # 路由：mcp__ 前缀走远程 MCP server（本身就是协程）；
-            # 本地同步函数必须 to_thread 丢进线程池，否则 gather 会退化成串行
-            # 如果是 MCP 工具，走远程调用
-            if name.startswith(MCP_PREFIX):
-                coro = mcp_manager.call(name, args)
-            # 否则走本地工具，丢进线程池并发执行
-            else:
-                coro = asyncio.to_thread(call_in_source_scope, source_ids, call_tool, name, args)
-            prep.append({"tc": tc, "coro": coro, "record_evidence": level == "read", "args": args})
+            if run_id is not None:
+                from .run_store import RunStore
+
+                if RunStore().should_stop(run_id):
+                    prep.append({
+                        "tc": tc,
+                        "result": "[错误] 本轮已停止，工具未执行。请保留现有证据并结束本轮。",
+                    })
+                    continue
+
+            execute = partial(_execute_tool, name, args, source_ids, run_id if level != "read" else None)
+            prep.append({"tc": tc, "execute": execute, "record_evidence": level == "read", "args": args})
 
         # -------------------------------------------------------------
         # 阶段 2：并发执行
@@ -362,12 +439,12 @@ async def agent_loop(
         # gather 的返回顺序 = 传入顺序，不是完成顺序——正好满足按 tool_calls 原序回填
         # -------------------------------------------------------------
         results = await asyncio.gather(
-            *(p["coro"] for p in prep if "coro" in p),
+            *(p["execute"]() for p in prep if "execute" in p),
             return_exceptions=True,
         )
         it = iter(results)
         for p in prep:
-            if "coro" not in p:
+            if "execute" not in p:
                 continue
             r = next(it)
             # 异常转成 observation 字符串喂回模型，而不是中断循环（与 call_tool 同一哲学）

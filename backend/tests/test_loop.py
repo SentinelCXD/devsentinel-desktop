@@ -275,20 +275,29 @@ def test_investigation_keeps_prior_evidence_after_opening_many_cases_and_turns(w
     assert not any("独立故障" in (message["content"] or "") for message in messages)
 
 
-def test_investigation_disconnect_during_send_releases_case_and_retains_evidence(wire):
-    from server import ChatRequest, diagnose_agent
+def test_investigation_disconnect_during_send_finishes_in_background_and_retains_evidence(wire):
+    from server import DiagnosisRequest, diagnose_agent, run_manager, run_store
     from services.agent.investigation import investigate
 
-    llm, _ = wire
+    llm, tools = wire
     llm.script = [
         _resp(tool_calls=[_tc("read_before_disconnect", "read_log", "{}")]),
+        _resp(content="后台完成了本轮。"),
         _resp(content="前一轮已读取日志。"),
     ]
     case_id = str(uuid4())
 
     async def scenario():
+        disconnected = asyncio.Event()
+
+        async def create(**kwargs):
+            if len(llm.requests) == 1:
+                await disconnected.wait()
+            return await llm.create(**kwargs)
+
+        loop.client.chat.completions.create = create
         initial = {"id": case_id, "turn_id": case_id}
-        response = await diagnose_agent(ChatRequest(messages=[
+        response = await diagnose_agent(DiagnosisRequest(messages=[
             {"role": "user", "content": "查日志", "investigation": initial},
         ]))
 
@@ -301,10 +310,20 @@ def test_investigation_disconnect_during_send_releases_case_and_retains_evidence
 
         with pytest.raises(ClientDisconnect):
             await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+        state = run_store.state(case_id)
+        assert state["status"] == "running" and not state["stop_requested"]
         followup = {"id": case_id, "turn_id": str(uuid4())}
+        assert (await _collect(investigate("还有哪些证据？", followup)))[0]["code"] == "investigation_busy"
+        disconnected.set()
+        remaining = await asyncio.wait_for(
+            _collect(run_manager.stream(case_id, after=state["last_event_seq"])), timeout=2
+        )
+        assert remaining == [{"type": "content", "text": "后台完成了本轮。"}, {"type": "done"}]
+        assert run_store.state(case_id)["status"] == "completed"
         return await _collect(investigate("还有哪些证据？", followup))
 
     assert asyncio.run(scenario())[-1]["text"] == "前一轮已读取日志。"
+    assert len(tools.calls) == 1
     assert _tool_msgs(llm.requests[-1])[0]["content"] == "[ok] read_log"
 
 

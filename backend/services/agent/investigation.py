@@ -12,7 +12,7 @@ from .context import request_bytes
 from .incident import IncidentContext, normalize_incident_context
 from .incident_store import bind_incident_context, ensure_incident_tables, IncidentContextConflict, incident_events
 from .loop import CONTEXT_MAX_BYTES, agent_loop
-from .source_store import source_ids_for_investigation, source_scope
+from .source_store import register_sources, source_ids_for_investigation, source_scope
 
 
 _running: set[UUID] = set()
@@ -23,6 +23,7 @@ def _open_db() -> Iterator[sqlite3.Connection]:
     root = Path(os.getenv("DEVSENTINEL_DATA_DIR") or Path.home() / ".devsentinel")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / "investigations.sqlite3")) as db:
+        db.row_factory = sqlite3.Row
         db.execute("""
             CREATE TABLE IF NOT EXISTS investigation_turns (
                 sequence INTEGER PRIMARY KEY,
@@ -37,10 +38,13 @@ def _open_db() -> Iterator[sqlite3.Connection]:
 
 
 def _save_turn(db: sqlite3.Connection, case_id: str, turn_id: str, messages: list[dict],
-               incident_context: IncidentContext | None = None, *, legacy: bool = False) -> IncidentContext | None:
+               incident_context: IncidentContext | None = None, *, legacy: bool = False,
+               attachments: Sequence[dict] = ()) -> IncidentContext | None:
     """整轮原子更新，保留初次插入时的会话顺序。"""
     with db:
         context = bind_incident_context(db, case_id, turn_id, incident_context, legacy=legacy)
+        if attachments:
+            register_sources(case_id, attachments, connection=db)
         db.execute("""
             INSERT INTO investigation_turns (investigation_id, turn_id, messages)
             VALUES (?, ?, ?)
@@ -55,7 +59,7 @@ def _error(code: str, message: str, retryable: bool = False) -> dict:
 
 async def investigate(question: str, metadata: object, *, collaboration: bool = False,
                       incident_context: IncidentContext | dict | None = None,
-                      source_ids: Sequence[str] = ()) -> AsyncIterator[dict]:
+                      source_ids: Sequence[str] = (), attachments: Sequence[dict] = ()) -> AsyncIterator[dict]:
     """仅接受桌面端的调查和提问标识，工具记录始终由服务端填入。"""
     try:
         if not isinstance(metadata, dict):
@@ -86,11 +90,11 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
         yield _error("input_invalid", "故障描述包含无法读取的字符，请编辑后再发送。")
         return
 
+    case_key, turn_key = str(investigation_id), str(turn_id)
     if investigation_id in _running:
         yield _error("investigation_busy", "当前调查还有一轮正在处理，请稍后重试。", retryable=True)
         return
     _running.add(investigation_id)
-    case_key, turn_key = str(investigation_id), str(turn_id)
     try:
         with _open_db() as db:
             turns = {key: json.loads(messages) for key, messages in db.execute("""
@@ -116,25 +120,26 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
                     return
             else:
                 turn = [user_message]
-                context = _save_turn(db, case_key, turn_key, turn, requested_context, legacy=bool(turns))
+                context = _save_turn(db, case_key, turn_key, turn, requested_context,
+                                     legacy=bool(turns), attachments=attachments)
 
             history = [message for key, prior in turns.items() if key != turn_key for message in prior]
             saved_length = len(turn)
+            authorized_ids = tuple(source_ids) or source_ids_for_investigation(case_key)
             if collaboration or context is not None:
                 from .orchestrator import run_diagnosis
 
-                authorized_ids = tuple(source_ids) or source_ids_for_investigation(case_key)
                 stream = run_diagnosis(question, investigation_id=case_key, run_id=turn_key,
                                        history=history, turn=turn, incident_context=context,
                                        collaboration=collaboration, source_ids=authorized_ids)
             else:
-                authorized_ids = tuple(source_ids) or source_ids_for_investigation(case_key)
                 stream = agent_loop(
                     question,
                     history=history,
                     turn=turn,
                     incident_context=context,
                     source_ids=authorized_ids,
+                    run_id=turn_key,
                 )
             with source_scope(authorized_ids):
                 async with aclosing(stream) as events:
@@ -149,4 +154,4 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
     except (OSError, sqlite3.Error, json.JSONDecodeError):
         yield _error("investigation_storage", "本机调查记录暂时无法读取或保存。", retryable=True)
     finally:
-        _running.remove(investigation_id)
+        _running.discard(investigation_id)

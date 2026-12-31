@@ -3,7 +3,8 @@ import json
 import asyncio
 # 引入FastAPI框架  创建 Web API 服务
 from contextlib import aclosing, asynccontextmanager
-from fastapi import FastAPI
+from uuid import UUID, uuid4
+from fastapi import FastAPI, Query
 # 引入跨域中间件  允许前端访问后端API
 from fastapi.middleware.cors import CORSMiddleware
 # 引入StreamingResponse  用于流式响应，把响应内容分段发送，而不是等全部内容生成后才一次性返回
@@ -34,6 +35,7 @@ from services.agent.source_store import (
     register_sources,
     source_ids_for_investigation,
 )
+from services.agent.run_store import RunManager, RunStore
 
 # 引入LLM模型
 from services.llm.models import FaultInfo
@@ -48,11 +50,19 @@ from services.llm.models import FaultInfo
 
 
 # MCP server 连接随应用生命周期：启动时连接，关闭时断开
+run_store = RunStore()
+run_manager = RunManager(run_store)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    run_store.reconcile_stale()
     await mcp_manager.connect_all()
-    yield
-    await mcp_manager.close_all()
+    try:
+        yield
+    finally:
+        await run_manager.shutdown()
+        await mcp_manager.close_all()
 
 
 # 创建FastAPI应用实例，并设置标题为"DevSentinel Backend API"
@@ -126,6 +136,11 @@ class DiagnosisRequest(ChatRequest):
         default_factory=list,
         max_length=4,
         description="本次调查用户明确选择的日志文件；后续追问沿用已绑定来源。",
+    )
+    resume_after: int = Field(
+        default=0,
+        ge=0,
+        description="断线重连时已收到的服务端事件序号；普通新运行保持 0。",
     )
 
 
@@ -235,115 +250,109 @@ async def diagnose_wf(req: ChatRequest):
 
 class _AgentStreamResponse(StreamingResponse):
     async def stream_response(self, send: Send) -> None:
-        # 发送 SSE 时断线也要结束本轮记录，才能继续同一调查。
+        # 客户端断线只关闭自己的订阅，带稳定调查标识的任务仍可重新连接。
         async with aclosing(self.body_iterator):
             await super().stream_response(send)
 
 
-# 手写 Agent 循环：模型自主决定调工具/何时停止，SSE 流式推送每步事件
+# 手写 Agent 循环：模型自主决定调工具/何时停止。
+# 运行任务由 RunManager 持有，HTTP 连接只是它的一个可重连订阅。
 @app.post("/api/agent/diagnose_agent")
 async def diagnose_agent(req: DiagnosisRequest):
-    # 审批流联调（mock_error="approval"）：跳过 LLM 的随机性，确定性触发一次
-    # draft_ticket 审批。挂起/唤醒走的是真实机制（create_approval Future +
-    # /api/agent/approve），前端弹窗→决议→observation 回传全链路可测
-    if req.mock_error == "approval":
-        return StreamingResponse(mock_approval_stream(), media_type="text/event-stream")
-
     message = next((m for m in reversed(req.messages) if m.get("role") == "user"), {"content": ""})
-    user_input = message["content"]
+    user_input = message.get("content")
+    if not isinstance(user_input, str):
+        user_input = ""
     incident_context = getattr(req, "incident_context", None)
     uploaded_sources = getattr(req, "sources", ())
+    metadata = message.get("investigation")
+    valid_metadata = False
+    investigation_id = run_id = str(uuid4())
 
-    async def gen():
+    if isinstance(metadata, dict):
         try:
-            metadata = message.get("investigation")
+            investigation_uuid = UUID(str(metadata.get("id")))
+            turn_uuid = UUID(str(metadata.get("turn_id")))
+            valid_metadata = investigation_uuid.version == 4 and turn_uuid.version == 4
+            if valid_metadata:
+                investigation_id = str(investigation_uuid)
+                run_id = str(turn_uuid)
+        except (AttributeError, ValueError):
             valid_metadata = False
-            source_owner = None
-            if isinstance(metadata, dict):
-                from uuid import UUID
 
-                try:
-                    investigation_uuid = UUID(str(metadata.get("id")))
-                    turn_uuid = UUID(str(metadata.get("turn_id")))
-                    valid_metadata = investigation_uuid.version == 4 and turn_uuid.version == 4
-                    if valid_metadata:
-                        source_owner = str(investigation_uuid)
-                except (AttributeError, ValueError):
-                    valid_metadata = False
+    try:
+        started = run_store.begin(investigation_id, run_id, user_input,
+                                  resume_after=getattr(req, "resume_after", 0),
+                                  incident_context=incident_context)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-            if uploaded_sources and isinstance(metadata, dict) and not valid_metadata:
-                # 不为无效调查标识写入孤立来源，调查本身仍返回原有 invalid 错误。
-                source_ids = ()
-            elif source_owner is None and (req.collaboration or incident_context is not None or uploaded_sources):
-                from uuid import uuid4
-
-                source_owner = str(uuid4())
-
-            if source_owner is not None and uploaded_sources:
-                register_sources(
-                    source_owner,
-                    [source.model_dump() for source in uploaded_sources],
-                )
-            if source_owner is not None:
-                source_ids = source_ids_for_investigation(source_owner)
-            else:
-                source_ids = ()
-
+    async def factory():
+        try:
+            if req.mock_error == "approval":
+                async for event in _mock_approval_events(run_id):
+                    yield event
+                return
+            # 只有真正开始执行的请求才处理附件，重连和回放不得修改调查来源。
+            attachments = [source.model_dump() for source in uploaded_sources]
             if "investigation" in message:
-                events = investigate(user_input, message["investigation"], collaboration=req.collaboration,
-                                     incident_context=incident_context, source_ids=source_ids)
-            elif req.collaboration:
-                from uuid import uuid4
-                from services.agent.orchestrator import run_diagnosis
-
-                ident = source_owner or str(uuid4())
-                events = run_diagnosis(
-                    user_input,
-                    investigation_id=ident,
-                    run_id=ident,
-                    incident_context=incident_context,
-                    source_ids=source_ids,
-                )
-            elif incident_context is not None:
-                from uuid import uuid4
-
-                ident = source_owner or str(uuid4())
-                events = investigate(user_input, {"id": ident, "turn_id": ident},
-                                     incident_context=incident_context, source_ids=source_ids)
-            elif uploaded_sources:
-                from uuid import uuid4
-
-                ident = source_owner or str(uuid4())
                 events = investigate(
                     user_input,
-                    {"id": ident, "turn_id": ident},
+                    message["investigation"],
+                    collaboration=req.collaboration,
+                    incident_context=incident_context,
+                    attachments=attachments,
+                )
+            elif req.collaboration:
+                from services.agent.orchestrator import run_diagnosis
+
+                if attachments:
+                    register_sources(investigation_id, attachments)
+                events = run_diagnosis(
+                    user_input,
+                    investigation_id=investigation_id,
+                    run_id=run_id,
+                    incident_context=incident_context,
+                    source_ids=source_ids_for_investigation(investigation_id),
+                )
+            elif incident_context is not None or uploaded_sources:
+                events = investigate(
+                    user_input,
+                    {"id": investigation_id, "turn_id": run_id},
                     collaboration=False,
-                    source_ids=source_ids,
+                    incident_context=incident_context,
+                    attachments=attachments,
                 )
             else:
-                events = agent_loop(user_input)
+                events = agent_loop(user_input, run_id=run_id)
             async with aclosing(events):
                 async for event in events:
-                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                    yield event
         except Exception as e:
-            error = (
+            yield (
                 {"type": "error", "code": "source_invalid", "message": str(e), "retryable": False}
                 if isinstance(e, ValueError)
                 else {"type": "error", **translate(e).to_dict()}
             )
-            yield f"data: {json.dumps(error, ensure_ascii=False)}\n\n"
-        yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
 
-    return _AgentStreamResponse(gen(), media_type="text/event-stream")
+    if started["start"]:
+        run_manager.start(run_id, factory)
+
+    async def stream():
+        try:
+            async with aclosing(run_manager.stream(run_id, after=started["stream_after"])) as events:
+                async for event in events:
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        finally:
+            # 无调查标识的临时请求（如开发工具联调）没有重连入口。
+            if not valid_metadata:
+                await run_manager.stop(run_id)
+
+    return _AgentStreamResponse(stream(), media_type="text/event-stream")
 
 
-async def mock_approval_stream():
-    """审批流联调专用：伪造一次 write 级 draft_ticket 调用走完整审批协议。
-
-    事件序列与真实 agent_loop 完全一致：
-    step → tool_call → approval_required（挂起）→ [决议] → tool_result → content → done。
-    批准 → 模拟执行成功的 observation；拒绝/超时 → 与真实拒绝相同的错误 observation。
-    """
+async def _mock_approval_events(run_id: str | None = None):
+    """生成审批联调事件；真实事件由 RunManager 统一持久化和收尾。"""
     from services.agent.loop import create_approval, await_approval
 
     ticket_args = {
@@ -354,11 +363,13 @@ async def mock_approval_stream():
     }
     tc_id = "mock_tc_draft_ticket"
 
-    yield f"data: {json.dumps({'type': 'step', 'name': 'round_1', 'label': '第 1 轮思考'}, ensure_ascii=False)}\n\n"
-    yield f"data: {json.dumps({'type': 'tool_call', 'name': 'draft_ticket', 'args': json.dumps(ticket_args, ensure_ascii=False), 'id': tc_id}, ensure_ascii=False)}\n\n"
+    yield {"type": "step", "name": "round_1", "label": "第 1 轮思考"}
+    yield {"type": "tool_call", "name": "draft_ticket",
+           "args": json.dumps(ticket_args, ensure_ascii=False), "id": tc_id}
 
-    evt, fut = create_approval("draft_ticket", ticket_args, "write", tool_call_id=tc_id)
-    yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+    evt, fut = create_approval("draft_ticket", ticket_args, "write",
+                               tool_call_id=tc_id, run_id=run_id)
+    yield evt
     approved = await await_approval(fut, evt["approval_id"])
 
     if approved:
@@ -368,9 +379,72 @@ async def mock_approval_stream():
         result = "[错误] 工具 draft_ticket（write 级）未获用户批准，已跳过执行。请改用只读工具排查，或基于已有信息直接给结论。"
         text = "[联调] 已拒绝：错误 observation 已回传，时间线上该工具应显示为失败。"
 
-    yield f"data: {json.dumps({'type': 'tool_result', 'name': 'draft_ticket', 'result': result, 'id': tc_id}, ensure_ascii=False)}\n\n"
-    yield f"data: {json.dumps({'type': 'content', 'text': text}, ensure_ascii=False)}\n\n"
+    yield {"type": "tool_result", "name": "draft_ticket", "result": result, "id": tc_id}
+    yield {"type": "content", "text": text}
+
+
+async def mock_approval_stream():
+    """保留旧联调函数，供没有运行上下文的开发入口使用。"""
+
+    async for event in _mock_approval_events():
+        yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
     yield f"data: {json.dumps({'type': 'done'}, ensure_ascii=False)}\n\n"
+
+
+def _run_or_404(investigation_id: UUID, run_id: UUID) -> dict:
+    state = run_store.state(str(run_id), str(investigation_id))
+    if state is None:
+        raise HTTPException(status_code=404, detail="找不到该调查运行")
+    return state
+
+
+@app.get("/api/agent/investigations/{investigation_id}/runs")
+async def list_runs(investigation_id: UUID):
+    """返回调查的服务端运行状态；读取不会调用模型。"""
+
+    return {"runs": run_store.list(str(investigation_id))}
+
+
+@app.get("/api/agent/investigations/{investigation_id}/runs/{run_id}")
+async def get_run(investigation_id: UUID, run_id: UUID):
+    return _run_or_404(investigation_id, run_id)
+
+
+@app.get("/api/agent/investigations/{investigation_id}/runs/{run_id}/events")
+async def get_run_events(
+    investigation_id: UUID,
+    run_id: UUID,
+    after: int = Query(default=0, ge=0, description="只返回此序号之后的事件"),
+):
+    snapshot = run_store.snapshot(str(investigation_id), str(run_id), after=after)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="找不到该调查运行")
+    return snapshot
+
+
+@app.post("/api/agent/investigations/{investigation_id}/runs/{run_id}/stop")
+async def stop_run(investigation_id: UUID, run_id: UUID):
+    _run_or_404(investigation_id, run_id)
+    state = await run_manager.stop(str(run_id), kind="stopped")
+    return {"run": state, "ok": True}
+
+
+@app.post("/api/agent/investigations/{investigation_id}/runs/{run_id}/cancel")
+async def cancel_run(investigation_id: UUID, run_id: UUID):
+    _run_or_404(investigation_id, run_id)
+    state = await run_manager.stop(str(run_id), kind="cancelled")
+    return {"run": state, "ok": True}
+
+
+@app.post("/api/agent/investigations/{investigation_id}/runs/{run_id}/resume")
+async def resume_run(
+    investigation_id: UUID,
+    run_id: UUID,
+    after: int = Query(default=0, ge=0, description="已收到的事件序号"),
+):
+    """读取断线后的事件快照；继续执行由原诊断请求按同一 turn_id 重连。"""
+
+    return await get_run_events(investigation_id, run_id, after)
 
 
 # 人工审批端点：前端拿到 approval_required 事件后，用户点批准/拒绝调这里。

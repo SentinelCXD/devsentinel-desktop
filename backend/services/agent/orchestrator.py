@@ -296,6 +296,7 @@ async def run_diagnosis(question: str, *, investigation_id: str, run_id: str,
             turn=turn,
             runtime=runtime,
             source_ids=runtime.source_ids,
+            run_id=run_id,
         )
     ) as events:
         async for event in events:
