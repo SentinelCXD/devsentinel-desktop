@@ -50,7 +50,8 @@ export async function loadInvestigations(): Promise<Investigation[]> {
     return cases.map((investigation) => ({
       ...investigation,
       turns: investigation.turns.map((turn) =>
-        turn.run?.status === 'running' || turn.run?.status === 'stopping'
+        turn.run?.status === 'running' || turn.run?.status === 'stopping' ||
+        (turn.run?.status === 'interrupted' && turn.run.recovery !== 'confirmed')
           ? {
               ...turn,
               run: { status: 'interrupted' },

@@ -19,6 +19,7 @@ export default function Toolbar({ inputRef, ...props }: {
   onPromptChange: (v: string) => void;
   loading: boolean;
   stopping: boolean;
+  syncUnavailable: boolean;
   hasInvestigation: boolean;
   mode: ComposerMode;
   onModeChange: (mode: ComposerMode) => void;
@@ -26,6 +27,7 @@ export default function Toolbar({ inputRef, ...props }: {
   onStreamModeChange: (stream: boolean) => void;
   onSubmit: () => void;
   onStop: () => void;
+  onCancel?: () => void;
   mockError: string;
   onMockErrorChange: (v: string) => void;
   source: SourceAttachment | null;
@@ -36,7 +38,8 @@ export default function Toolbar({ inputRef, ...props }: {
 }) {
   const { mode, hasInvestigation } = props;
   const approvalDemo = mode === 'approval';
-  const canSend = !props.loading && (approvalDemo || props.prompt.trim().length > 0);
+  const canSend = !props.loading && !(mode === 'diagnose_agent' && props.syncUnavailable) &&
+    (approvalDemo || props.prompt.trim().length > 0);
   let inputLabel = '故障描述';
   let placeholder = '粘贴报错或描述故障现象…';
   let action = '发起诊断';
@@ -169,21 +172,32 @@ export default function Toolbar({ inputRef, ...props }: {
           </button>
         )}
 
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-2">
           <span className="hidden text-xs text-subtle lg:inline">
             {props.loading ? 'Esc 停止' : !approvalDemo && 'Enter 发送 · Shift + Enter 换行'}
           </span>
+          {props.loading && props.onCancel && (
+            <button
+              type="button"
+              onClick={props.onCancel}
+              disabled={props.stopping}
+              title="保留已取得的资料，结束本轮。可新发追问。"
+              className="min-h-9 rounded-lg px-2 text-xs text-secondary hover:bg-interactive disabled:opacity-50"
+            >
+              取消本轮
+            </button>
+          )}
           {props.loading ? (
             <button
               type="button"
               onClick={props.onStop}
               disabled={props.stopping}
               aria-keyshortcuts="Escape"
-              title="Esc 停止"
+              title={props.onCancel ? '停止后可重试本轮（Esc）' : 'Esc 停止'}
               className="flex min-h-9 items-center gap-1.5 rounded-lg bg-interactive px-3.5 text-xs font-medium text-foreground ring-1 ring-line-strong transition hover:bg-interactive-hover disabled:opacity-50"
             >
               <span aria-hidden="true" className="h-2 w-2 rounded-[2px] bg-danger-line" />
-              {props.stopping ? '停止中…' : '停止'}
+              {props.stopping ? '处理中…' : '停止'}
             </button>
           ) : (
             <button

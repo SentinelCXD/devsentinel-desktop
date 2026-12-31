@@ -62,4 +62,9 @@ test('stream completion distinguishes budget, cancellation and genuine failure',
   assert.equal(finishedStatus(false, budgetError), 'limited');
   assert.equal(finishedStatus(true, budgetError, true), 'stopped');
   assert.equal(finishedStatus(false, null), 'completed');
+  assert.equal(finishedStatus(false, { code: 'stream_interrupted', message: '断线', retryable: true }, false, true), 'interrupted');
+  assert.equal(finishedStatus(false, { code: 'client', message: '连接失败', retryable: true }, false, false), 'failed');
+  assert.equal(finishedStatus(false, { code: 'run_stopped', message: '已停止', retryable: true }), 'stopped');
+  assert.equal(finishedStatus(false, { code: 'run_cancelled', message: '已取消', retryable: false }), 'cancelled');
+  assert.equal(finishedStatus(false, { code: 'server_restarted', message: '服务端重启', retryable: true }), 'interrupted');
 });

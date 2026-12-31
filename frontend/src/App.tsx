@@ -15,9 +15,10 @@ import ThemeToggle from './components/ThemeToggle';
 import KnowledgePanel from './components/KnowledgePanel';
 import IncidentContextForm from './components/IncidentContextForm';
 import { EMPTY_INCIDENT_DRAFT, incidentContextFromDraft, incidentContextToDraft, type IncidentContext } from './incident';
-import { finishedStatus, recoverBudgetReport } from './replyOutcome';
+import { finishedStatus, isRunStop, recoverBudgetReport } from './replyOutcome';
 import { investigationTitle, loadInvestigations, saveInvestigations, type Investigation, type InvestigationTurn, type Reply } from './investigations';
 import { readSourceFile, type SourceAttachment } from './sources';
+import { needsRecovery, pendingFromRun, recoverReply, watchRun } from './runRecovery';
 
 const API_URL = import.meta.env.VITE_AGENT_API_URL ?? 'http://127.0.0.1:8000/api/agent';
 const NEAR_BOTTOM_PX = 48;
@@ -65,6 +66,9 @@ const App: React.FC = () => {
   const [history, setHistory] = useState<Message[]>([]);
   const [structured, setStructured] = useState<DiagnosisResult | null>(null);
   const [pendingApproval, setPendingApproval] = useState<ApprovalEvent | null>(null);
+  const [runCommand, setRunCommand] = useState<'stop' | 'cancel' | null>(null);
+  const [commandError, setCommandError] = useState('');
+  const [unknownUsageRun, setUnknownUsageRun] = useState<string | null>(null);
   const [reply, setReply] = useState(EMPTY_REPLY);
   const [investigations, setInvestigations] = useState<Investigation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -85,6 +89,7 @@ const App: React.FC = () => {
   const activeInvestigation = investigations.find((investigation) => investigation.id === activeId);
   const turns = activeInvestigation?.turns ?? EMPTY_TURNS;
   const latestTurn = turns.at(-1);
+  const latestTurnId = latestTurn?.id;
   const lastRequest = showInvestigation
     ? activeId && latestTurn
       ? investigationRequest(
@@ -96,8 +101,11 @@ const App: React.FC = () => {
       : null
     : developerRequest;
   const currentRun = showInvestigation ? latestTurn?.run : reply.run;
-  const stopping = currentRun?.status === 'stopping';
-  const loading = currentRun?.status === 'running' || stopping;
+  const recoveryId = showInvestigation && needsRecovery(currentRun) ? latestTurnId : undefined;
+  const syncing = Boolean(recoveryId && currentRun?.status === 'interrupted');
+  const syncUnavailable = currentRun?.status === 'interrupted' && currentRun.recovery === 'unavailable';
+  const stopping = currentRun?.status === 'stopping' || Boolean(runCommand);
+  const loading = currentRun?.status === 'running' || stopping || syncing;
   const developerLoading = !showInvestigation && loading;
 
   useEffect(() => {
@@ -115,6 +123,13 @@ const App: React.FC = () => {
       if (cancelled) return;
       storedCases.current = new Map(cases.map((investigation) => [investigation.id, investigation]));
       setInvestigations(cases);
+      // 只跟随最近的未结束调查。其余历史在用户打开时再补取，避免并发重放旧记录。
+      const unfinished = cases.filter((item) => !item.removedAt && needsRecovery(item.turns.at(-1)?.run))
+        .sort((a, b) => b.turns.at(-1)!.sentAt - a.turns.at(-1)!.sentAt)[0];
+      if (unfinished) {
+        setActiveId(unfinished.id);
+        setPrompt(unfinished.draft);
+      }
       setHistoryLoaded(true);
     }).catch(() => {
       if (cancelled) return;
@@ -172,7 +187,7 @@ const App: React.FC = () => {
     return () => observer.disconnect();
   }, [updateScrollPosition]);
 
-  const updateReply = (target: TurnTarget | undefined, update: (value: Reply) => Reply) => {
+  const updateReply = useCallback((target: TurnTarget | undefined, update: (value: Reply) => Reply) => {
     if (target) {
       setInvestigations((prev) => prev.map((investigation) => investigation.id === target.id ? {
         ...investigation,
@@ -181,7 +196,33 @@ const App: React.FC = () => {
     } else {
       setReply(update);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!activeId || !recoveryId) return;
+    const target = { id: activeId, turn_id: recoveryId };
+    return watchRun(API_URL, activeId, recoveryId, (snapshot) => {
+      updateReply(target, (prev) => needsRecovery(prev.run) ? recoverReply(prev, snapshot) : prev);
+      setPendingApproval(pendingFromRun(snapshot));
+    }, (recovery) => {
+      updateReply(target, (prev) => needsRecovery(prev.run)
+        ? { ...prev, run: { status: 'interrupted', recovery }, error: null, steps: finalizeSteps(prev.steps) }
+        : prev);
+      setPendingApproval(null);
+    });
+  }, [activeId, recoveryId, updateReply]);
+
+  const resync = useCallback((id: string, turnId: string) => {
+    updateReply({ id, turn_id: turnId }, (prev) => prev.run?.status === 'interrupted'
+      ? { ...prev, run: { status: 'interrupted' }, error: null } : prev);
+  }, [updateReply]);
+
+  useEffect(() => {
+    if (!activeId || !latestTurnId || currentRun?.status !== 'interrupted' || currentRun.recovery !== 'unavailable') return;
+    const online = () => resync(activeId, latestTurnId);
+    window.addEventListener('online', online);
+    return () => window.removeEventListener('online', online);
+  }, [activeId, latestTurnId, currentRun, resync]);
 
   const recoverBudgetReports = useCallback((investigationId: string, reports: Record<string, string>) => {
     setInvestigations((previous) => {
@@ -204,7 +245,8 @@ const App: React.FC = () => {
   }, []);
 
   const send = async (request: SendRequest) => {
-    if (abortRef.current) return;
+    if (abortRef.current || loading) return;
+    setCommandError('');
     scrollToLatest();
     const { endpoint, messages } = request;
     const target = messages.at(-1)?.investigation;
@@ -215,7 +257,6 @@ const App: React.FC = () => {
     const update = (change: (value: Reply) => Reply) => updateReply(target, change);
     update((prev) => ({
       ...EMPTY_REPLY,
-      output: target ? prev.output : '',
       steps: target ? prev.steps : [],
       run: { status: 'running', startedAt },
     }));
@@ -236,7 +277,7 @@ const App: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages, collaboration: endpoint === 'diagnose_agent',
           incident_context: request.incidentContext, mock_error: request.mockError || undefined,
-          sources: request.sources?.length ? request.sources : undefined }),
+          sources: request.sources?.length ? request.sources.map(({ name, content }) => ({ name, content })) : undefined }),
         signal: controller.signal,
       });
       controller.signal.throwIfAborted();
@@ -249,7 +290,7 @@ const App: React.FC = () => {
               `${item.loc?.slice(1).join('.') ?? '请求'}：${item.msg ?? '内容无效'}`).join('；'), retryable: false }
           : typeof detail?.message === 'string'
           ? { code: detail.code ?? 'http_error', message: detail.message, retryable: detail.retryable === true }
-          : { code: 'http_error', message: `HTTP ${res.status}`, retryable: false };
+          : { code: 'http_error', message: typeof detail === 'string' ? detail : `HTTP ${res.status}`, retryable: false };
         return;
       }
 
@@ -301,6 +342,9 @@ const App: React.FC = () => {
             }
             update((prev) => ({ ...prev, steps: applyEvent(prev.steps, evt) }));
             if (evt.type === 'approval_required') setPendingApproval(evt);
+            if (evt.type === 'tool_result') {
+              setPendingApproval((current) => current?.tool_call_id === evt.id ? null : current);
+            }
           } else if (evt.type === 'reasoning') {
             update((prev) => ({ ...prev, thinking: prev.thinking + evt.text }));
           } else if (evt.type === 'content') {
@@ -318,7 +362,6 @@ const App: React.FC = () => {
             }));
           } else if (evt.type === 'error') {
             failure = { code: evt.code, message: evt.message, retryable: evt.retryable };
-            return;
           }
         }
       }
@@ -328,13 +371,13 @@ const App: React.FC = () => {
         failure = { code: 'client', message: `请求失败：${err}`, retryable: !!target };
       }
     } finally {
-      const stopped = controller.signal.aborted;
-      const run: ReplyRun = {
-        status: finishedStatus(stopped, failure, budgetSummary),
-        finishedAt: Date.now(),
-        elapsedMs: performance.now() - startedAt,
+      // 已提交的调查即使浏览器停止读取，也要由服务端确认实际终态。
+      const aborted = controller.signal.aborted;
+      const status = aborted && target ? 'interrupted' : finishedStatus(aborted, failure, budgetSummary, Boolean(target));
+      const run: ReplyRun = status === 'interrupted' ? { status } : {
+        status, finishedAt: Date.now(), elapsedMs: performance.now() - startedAt,
       };
-      const error = stopped ? null : failure;
+      const error = aborted || isRunStop(failure) || status === 'interrupted' ? null : failure;
       controller.abort();
       abortRef.current = null;
       update((prev) => ({ ...prev, steps: finalizeSteps(prev.steps), run, error }));
@@ -342,14 +385,29 @@ const App: React.FC = () => {
     }
   };
 
-  const stopRequest = () => {
+  const stopRequest = async (action: 'stop' | 'cancel' = 'stop') => {
+    if (!loading || stopping) return;
     const controller = abortRef.current;
-    if (!controller || controller.signal.aborted) return;
-    updateReply(lastRequest?.messages.at(-1)?.investigation, (prev) => prev.run?.status === 'running'
-      ? { ...prev, run: { ...prev.run, status: 'stopping' } }
-      : prev);
+    const target = lastRequest?.messages.at(-1)?.investigation;
+    if (!target) {
+      controller?.abort();
+    } else {
+      setRunCommand(action);
+      setCommandError('');
+      try {
+        const response = await fetch(`${API_URL}/investigations/${target.id}/runs/${target.turn_id}/${action}`,
+          { method: 'POST', signal: AbortSignal.timeout(8000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        // 只有服务端确认后才关闭本地读取。若 SSE 收尾还没到达，补取最终快照。
+        if (controller && controller === abortRef.current) controller.abort();
+      } catch {
+        setCommandError(`服务端尚未确认${action === 'cancel' ? '取消' : '停止'}，请核对运行状态后重试。`);
+        return;
+      } finally {
+        setRunCommand(null);
+      }
+    }
     setPendingApproval(null);
-    controller.abort();
     composerRef.current?.focus({ preventScroll: true });
   };
 
@@ -374,7 +432,7 @@ const App: React.FC = () => {
     const turn: InvestigationTurn = { ...EMPTY_REPLY, id: crypto.randomUUID(), question: prompt, sentAt: Date.now() };
     const id = activeId ?? turn.id;
     const selectedSource = source;
-    if (selectedSource) setRetrySource(selectedSource);
+    setRetrySource(selectedSource);
     setActiveId(id);
     setInvestigations((prev) => activeId ? prev.map((investigation) => investigation.id === id
       ? { ...investigation, draft: '', turns: [...investigation.turns, turn] }
@@ -397,7 +455,7 @@ const App: React.FC = () => {
   };
 
   const handleSubmit = () => {
-    if (!historyLoaded || abortRef.current) return;
+    if (!historyLoaded || loading || abortRef.current || (mode === 'diagnose_agent' && syncUnavailable)) return;
     if (mode === 'approval') {
       send({
         endpoint: 'diagnose_agent',
@@ -471,6 +529,7 @@ const App: React.FC = () => {
       setPrompt('');
     }
     setActiveId(nextId);
+    setCommandError('');
     setIncidentError('');
     if (!investigation) setIncidentDraft({ ...EMPTY_INCIDENT_DRAFT });
     setShowInvestigation(true);
@@ -563,7 +622,8 @@ const App: React.FC = () => {
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
                 <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${loading ? 'animate-pulse bg-accent-line' : 'bg-success'}`} />
-                <span role="status">{!historyLoaded ? '加载中' : stopping ? '停止中' : pendingApproval ? '待审批' : loading ? (showInvestigation ? '诊断中' : '运行中') : '就绪'}</span>
+                <span role="status">{!historyLoaded ? '加载中' : runCommand === 'cancel' ? '取消中' : stopping ? '停止中'
+                  : syncing ? '正在同步' : pendingApproval ? '待审批' : loading ? (showInvestigation ? '诊断中' : '运行中') : '就绪'}</span>
                 {currentRun?.status === 'running' && (
                   <ElapsedTime key={currentRun.startedAt} startedAt={currentRun.startedAt} />
                 )}
@@ -597,7 +657,10 @@ const App: React.FC = () => {
                 : turns.map((turn) => {
                   const latestRequest = latestTurn?.id === turn.id;
                   const running = showInvestigation && loading && latestRequest;
-                  const retry = latestRequest ? retryLastRequest : undefined;
+                  const usageBlocked = latestRequest && !loading && unknownUsageRun === turn.id &&
+                    (turn.run?.status === 'stopped' || turn.run?.status === 'failed' ||
+                     (turn.run?.status === 'interrupted' && turn.run.recovery === 'confirmed'));
+                  const retry = latestRequest && !loading && !usageBlocked ? retryLastRequest : undefined;
                   return (
                     <article key={turn.id} className="space-y-3">
                       <div className="flex flex-col items-end gap-1.5">
@@ -619,14 +682,19 @@ const App: React.FC = () => {
                       {(running || turn.output) && (
                         <OutputPanel output={turn.output} loading={running} streamMode usage={turn.usage} chat />
                       )}
-                      <ReplyStatus run={turn.run} onRetry={retry} />
+                      <ReplyStatus run={turn.run} onRetry={retry}
+                        onResync={latestRequest && !loading && activeId ? () => resync(activeId, turn.id) : undefined} />
+                      {usageBlocked && <p role="status" className="px-1 text-xs text-warning">
+                        本轮模型用量未知，无法在原预算内重试。请核对已有证据后继续追问。
+                      </p>}
                       {turn.error && <ErrorBanner error={turn.error} loading={loading} onRetry={retry} />}
                     </article>
                   );
                 })}
               {activeId && latestTurn && <KnowledgePanel key={activeId} apiUrl={API_URL}
                 investigationId={activeId} runId={latestTurn.id} question={turns[0]?.question ?? latestTurn.question}
-                busy={loading} onBudgetReports={recoverBudgetReports} onIncidentContext={recoverIncidentContext} />}
+                busy={loading} onBudgetReports={recoverBudgetReports} onIncidentContext={recoverIncidentContext}
+                onUnknownUsage={setUnknownUsageRun} />}
             </div>
             <div hidden={showInvestigation} className="flex flex-col gap-5">
               <ThinkingBlock thinking={reply.thinking} />
@@ -658,26 +726,29 @@ const App: React.FC = () => {
           )}
           <div className="workspace-scroll overflow-hidden">
             <div className="workspace-column py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              {commandError && loading && !pendingApproval && <p role="alert" className="mb-2 text-xs text-warning">{commandError}</p>}
               <Toolbar
                 inputRef={composerRef}
                 prompt={prompt}
                 onPromptChange={setPrompt}
                 loading={loading}
                 stopping={stopping}
+                syncUnavailable={syncUnavailable}
                 hasInvestigation={turns.length > 0}
                 mode={mode}
                 onModeChange={changeMode}
                 streamMode={streamMode}
                 onStreamModeChange={setStreamMode}
                 onSubmit={handleSubmit}
-                 onStop={stopRequest}
-                 mockError={mockError}
-                 onMockErrorChange={setMockError}
-                 source={source}
-                 sourceError={sourceError}
-                 onSourceSelected={handleSourceSelected}
-                 onSourceRemove={() => { setSource(null); setSourceError(''); }}
-                 viewAction={developerRequest ? {
+                onStop={() => stopRequest()}
+                onCancel={showInvestigation ? () => stopRequest('cancel') : undefined}
+                mockError={mockError}
+                onMockErrorChange={setMockError}
+                source={source}
+                sourceError={sourceError}
+                onSourceSelected={handleSourceSelected}
+                onSourceRemove={() => { setSource(null); setSourceError(''); }}
+                viewAction={developerRequest ? {
                   label: showInvestigation ? '查看开发结果' : '返回调查',
                   onClick: switchView,
                 } : undefined}
@@ -687,7 +758,9 @@ const App: React.FC = () => {
         </footer>
       </div>
 
-      {pendingApproval && <ApprovalModal approval={pendingApproval} onResolve={handleApproval} onStop={stopRequest} />}
+      {pendingApproval && <ApprovalModal approval={pendingApproval} onResolve={handleApproval}
+        onStop={() => stopRequest()} onCancel={showInvestigation ? () => stopRequest('cancel') : undefined}
+        stopping={stopping} commandError={commandError} />}
     </div>
   );
 }

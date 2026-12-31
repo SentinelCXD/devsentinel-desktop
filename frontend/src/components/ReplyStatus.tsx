@@ -30,20 +30,31 @@ export function ElapsedTime({ startedAt }: { startedAt: number }) {
   return <span className="tabular-nums" aria-live="off">{formatElapsed(seconds * 1000)}</span>;
 }
 
-export default function ReplyStatus({ run, onRetry }: { run: ReplyRun | null; onRetry?: () => void }) {
+export default function ReplyStatus({ run, onRetry, onResync }: {
+  run: ReplyRun | null; onRetry?: () => void; onResync?: () => void;
+}) {
   if (!run || run.status === 'running' || run.status === 'stopping') return null;
   const finished = 'finishedAt' in run;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted">
       <span role="status" className="flex flex-wrap items-center gap-x-3">
-        {run.status === 'stopped' && <span className="text-warning">已停止</span>}
+        {run.status === 'stopped' && <span className="text-warning">已停止，已保留调查资料</span>}
+        {run.status === 'cancelled' && <span className="text-warning">已取消本轮，已保留调查资料。可继续追问。</span>}
         {run.status === 'limited' && <span className="text-warning">预算已停止</span>}
         {run.status === 'failed' && <span className="text-danger">请求失败</span>}
-        {run.status === 'interrupted' && <span className="text-warning">上次运行中断</span>}
+        {run.status === 'interrupted' && <span className="text-warning">
+          {run.recovery === 'confirmed' ? '服务端运行已中断' : run.recovery === 'unavailable' ? '暂时无法确认服务端状态'
+            : run.recovery === 'missing' ? '服务端没有本轮记录' : '正在同步服务端记录…'}
+        </span>}
         {finished && <MessageTime at={run.finishedAt} label="结束时间" />}
         {finished && <span className="tabular-nums">用时 {formatElapsed(run.elapsedMs)}</span>}
       </span>
-      {(run.status === 'stopped' || run.status === 'interrupted') && onRetry && (
+      {run.status === 'interrupted' && run.recovery === 'unavailable' && onResync && (
+        <button type="button" onClick={onResync} className="rounded-md px-2 py-1 text-accent hover:bg-accent-tint">
+          重新同步
+        </button>
+      )}
+      {(run.status === 'stopped' || (run.status === 'interrupted' && run.recovery !== 'unavailable')) && onRetry && (
         <button type="button" onClick={onRetry} className="rounded-md px-2 py-1 text-accent transition hover:bg-accent-tint">
           重试本轮
         </button>

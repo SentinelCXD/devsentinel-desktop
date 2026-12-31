@@ -59,6 +59,23 @@ export type RCAReport = {
   generated_at: string;
 };
 
+export type RunState = {
+  run_id: string;
+  investigation_id: string;
+  question: string;
+  status: 'queued' | 'running' | 'awaiting_approval' | 'stopping'
+    | 'completed' | 'failed' | 'limited' | 'stopped' | 'cancelled' | 'interrupted';
+  attempt: number;
+  stop_requested: boolean;
+  stop_kind?: 'stopped' | 'cancelled' | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  started_at?: string | null;
+  updated_at: string;
+  finished_at?: string | null;
+  last_event_seq: number;
+};
+
 export type Knowledge = {
   incident_context?: IncidentContext | null;
   sources?: AuthorizedSource[];
@@ -68,6 +85,7 @@ export type Knowledge = {
   case: HistoricalCase | null;
   revisions: HistoricalCase[];
   usage: { run_id: string; known_total_tokens: number; total_tokens: number | null; sdk_requests: number }[];
+  runs?: RunState[];
   rca_report?: RCAReport;
 };
 

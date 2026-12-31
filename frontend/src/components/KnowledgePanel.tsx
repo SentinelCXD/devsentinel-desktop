@@ -3,10 +3,11 @@ import { knowledgeRequest, type HistoricalCase, type Knowledge } from '../knowle
 import MemoryForm from './MemoryForm';
 import type { IncidentContext } from '../incident';
 
-export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports, onIncidentContext }: {
+export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports, onIncidentContext, onUnknownUsage }: {
   apiUrl: string; investigationId: string; runId: string; question: string; busy: boolean;
   onBudgetReports?: (investigationId: string, reports: Record<string, string>) => void;
   onIncidentContext?: (investigationId: string, context: IncidentContext | null | undefined) => void;
+  onUnknownUsage?: (runId: string | null) => void;
 }) {
   const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
   const [cases, setCases] = useState<HistoricalCase[]>([]);
@@ -27,6 +28,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
       if (controller.signal.aborted) return;
       setKnowledge(state);
       onIncidentContext?.(investigationId, state.incident_context);
+      onUnknownUsage?.(state.usage.some((row) => row.run_id === runId && row.total_tokens === null) ? runId : null);
       setCases(memories.cases);
       setError('');
       const reports = state.budget_reports ?? (state.budget_report && state.usage.at(-1)?.run_id === runId
@@ -36,7 +38,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '资料暂时无法读取。');
     });
     return () => { controller.abort(); editorRequest.current?.abort(); };
-  }, [apiUrl, investigationId, runId, busy, refresh, onBudgetReports, onIncidentContext]);
+  }, [apiUrl, investigationId, runId, busy, refresh, onBudgetReports, onIncidentContext, onUnknownUsage]);
 
   const editCase = async (row: HistoricalCase) => {
     editorRequest.current?.abort();
@@ -60,6 +62,16 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
   const knownTokens = usage.reduce((sum, row) => sum + row.known_total_tokens, 0);
   const calls = usage.reduce((sum, row) => sum + row.sdk_requests, 0);
   const unknown = usage.some((row) => row.total_tokens === null);
+  const latestRun = knowledge?.runs?.find((item) => item.run_id === runId);
+  const runLabel = latestRun?.status === 'awaiting_approval' ? '等待审批'
+    : latestRun?.status === 'running' || latestRun?.status === 'queued' ? '服务端运行中'
+    : latestRun?.status === 'stopping' ? '服务端停止中'
+    : latestRun?.status === 'completed' ? '已完成'
+    : latestRun?.status === 'limited' ? '预算停止'
+    : latestRun?.status === 'stopped' ? '已停止'
+    : latestRun?.status === 'cancelled' ? '已取消'
+    : latestRun?.status === 'interrupted' ? '已中断'
+    : latestRun?.status === 'failed' ? '失败' : null;
   const rca = knowledge?.rca_report;
   const rcaStatus = rca?.status === 'confirmed' ? '已确认归档'
     : rca?.status === 'retracted' ? '已撤回' : '待验证';
@@ -78,6 +90,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
         {!knowledge && !error && !busy && <p role="status" className="text-xs text-muted">正在读取调查资料…</p>}
         {knowledge && <>
           <p className="text-xs leading-5 text-muted">本调查模型调用 {calls} 次 · {unknown ? `总用量未知，已知 ${knownTokens} token` : `${knownTokens} token`}（含子调查与归档复核）</p>
+          {!busy && runLabel && latestRun && <p className="text-xs leading-5 text-muted">服务端运行：{runLabel} · 第 {latestRun.attempt} 次尝试 · 已保存 {latestRun.last_event_seq} 个事件</p>}
           {knowledge.incident_context && <p className="text-xs leading-5 text-muted">证据按各轮事故范围快照关联；所填环境、时间和发布版本仍需核对工具原文。</p>}
           {(knowledge.sources?.length ?? 0) > 0 && <section aria-label="授权来源" className="rounded-lg border border-line bg-canvas p-3">
             <h3 className="font-medium text-foreground">本调查授权来源 · {knowledge.sources?.length}</h3>

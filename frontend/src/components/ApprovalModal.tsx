@@ -22,10 +22,13 @@ function prettyArgs(args: string | Record<string, unknown>): string {
 
 // 人工审批弹窗：Agent 想执行 write/danger 级工具时挂起等决定。
 // 不点「批准」绝不执行；「拒绝」后后端把错误 observation 喂回模型继续排查
-export default function ApprovalModal({ approval, onResolve, onStop }: {
+export default function ApprovalModal({ approval, onResolve, onStop, onCancel, stopping, commandError }: {
   approval: ApprovalEvent;
   onResolve: (approved: boolean) => void;
   onStop: () => void;
+  onCancel?: () => void;
+  stopping: boolean;
+  commandError: string;
 }) {
   const badge = LEVEL_BADGE[approval.level];
   return (
@@ -53,12 +56,16 @@ export default function ApprovalModal({ approval, onResolve, onStop }: {
               {prettyArgs(approval.args)}
             </pre>
           </div>
+          {commandError && <p role="alert" className="text-xs text-warning">{commandError}</p>}
         </div>
 
-        <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-inset px-4 py-3 sm:px-5">
+        <fieldset disabled={stopping} className="flex flex-wrap justify-end gap-2 border-t border-line bg-inset px-4 py-3 disabled:opacity-60 sm:px-5">
+          {onCancel && <button type="button" onClick={onCancel} title="结束本轮并保留已取得的资料，可新发追问。"
+            className="min-h-9 rounded-lg px-3 text-xs text-secondary transition hover:bg-interactive">取消本轮</button>}
           <button
             type="button"
             onClick={onStop}
+            title="停止后可重试本轮"
             className="mr-auto min-h-9 rounded-lg px-3 text-xs text-secondary transition hover:bg-interactive"
           >
             停止本轮
@@ -77,7 +84,7 @@ export default function ApprovalModal({ approval, onResolve, onStop }: {
           >
             批准执行
           </button>
-        </div>
+        </fieldset>
       </div>
     </div>
   );

@@ -47,13 +47,12 @@ function updateLast(steps: TimelineStep[], fn: (s: TimelineStep) => TimelineStep
 }
 
 // 事件没赶上任何 step（比如后端先推了 tool_call）时，补一个隐式步骤兜住
-function ensureStep(steps: TimelineStep[]): TimelineStep[] {
+function ensureStep(steps: TimelineStep[], now: number): TimelineStep[] {
   if (steps.length > 0) return steps;
-  return [{ name: 'implicit', label: '排查', thought: '', tools: [], outputs: [], status: 'running', startedAt: Date.now() }];
+  return [{ name: 'implicit', label: '排查', thought: '', tools: [], outputs: [], status: 'running', startedAt: now }];
 }
 
-export function applyEvent(steps: TimelineStep[], evt: TimelineEvent): TimelineStep[] {
-  const now = Date.now();
+export function applyEvent(steps: TimelineStep[], evt: TimelineEvent, now = Date.now()): TimelineStep[] {
   switch (evt.type) {
     case 'step': {
       // 新步骤开始 = 上一步结束
@@ -61,18 +60,18 @@ export function applyEvent(steps: TimelineStep[], evt: TimelineEvent): TimelineS
       return [...closed, { name: evt.name, label: evt.label, thought: '', tools: [], outputs: [], status: 'running', startedAt: now }];
     }
     case 'thought':
-      return updateLast(ensureStep(steps), (s) => ({ ...s, thought: s.thought + evt.text }));
+      return updateLast(ensureStep(steps, now), (s) => ({ ...s, thought: s.thought + evt.text }));
     case 'step_result':
-      return updateLast(ensureStep(steps), (s) => ({ ...s, outputs: [...s.outputs, evt.data] }));
+      return updateLast(ensureStep(steps, now), (s) => ({ ...s, outputs: [...s.outputs, evt.data] }));
     case 'tool_call':
-      return updateLast(ensureStep(steps), (s) => ({
+      return updateLast(ensureStep(steps, now), (s) => ({
         ...s,
         tools: [...s.tools, { id: evt.id, name: evt.name, args: toArgString(evt.args), status: 'running' }],
       }));
     case 'approval_required':
       // 审批事件配对到对应的工具项，标成"待审批"并挂上 approvalId。
       // 配对规则与 tool_result 相同：优先 id，兜底名字 + running
-      return updateLast(ensureStep(steps), (s) => {
+      return updateLast(ensureStep(steps, now), (s) => {
         let idx = evt.tool_call_id ? s.tools.findIndex((t) => t.id === evt.tool_call_id) : -1;
         if (idx === -1) idx = s.tools.findIndex((t) => t.name === evt.name && t.status === 'running');
         if (idx === -1) return s;
@@ -81,14 +80,14 @@ export function applyEvent(steps: TimelineStep[], evt: TimelineEvent): TimelineS
         return { ...s, tools };
       });
     case 'tool_result':
-      return updateLast(ensureStep(steps), (s) => {
+      return updateLast(ensureStep(steps, now), (s) => {
         // 配对规则：优先按 id；没有 id 时按先进先出，配给同名且还在 running 的第一个
         // （后端按 tool_calls 顺序逐个执行，结果到达顺序 = 调用顺序）
         let idx = evt.id ? s.tools.findIndex((t) => t.id === evt.id) : -1;
         if (idx === -1) idx = s.tools.findIndex((t) => t.name === evt.name && t.status === 'running');
         if (idx === -1) return s;
         const tools = [...s.tools];
-        tools[idx] = { ...tools[idx], result: evt.result, status: isErrorResult(evt.result) ? 'error' : 'done' };
+        tools[idx] = { ...tools[idx], approvalId: undefined, result: evt.result, status: isErrorResult(evt.result) ? 'error' : 'done' };
         return { ...s, tools };
       });
   }
@@ -110,8 +109,7 @@ export function resolveApproval(steps: TimelineStep[], approvalId: string, appro
 
 // 流结束后只按收到的回执标记工具状态。执行中的工具没有回执时保留为未返回结果。
 // 待审批的工具随界面收尾，清掉 approvalId。
-export function finalizeSteps(steps: TimelineStep[]): TimelineStep[] {
-  const now = Date.now();
+export function finalizeSteps(steps: TimelineStep[], now = Date.now()): TimelineStep[] {
   return steps.map((s) =>
     s.status === 'done' && s.tools.every((t) => t.status !== 'running' && t.status !== 'awaiting_approval')
       ? s
