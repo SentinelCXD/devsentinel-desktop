@@ -13,6 +13,7 @@ import ApprovalModal, { type ApprovalEvent } from './components/ApprovalModal';
 import InvestigationHistory from './components/InvestigationHistory';
 import ThemeToggle from './components/ThemeToggle';
 import KnowledgePanel from './components/KnowledgePanel';
+import HandoffButton from './components/HandoffButton';
 import IncidentContextForm from './components/IncidentContextForm';
 import { EMPTY_INCIDENT_DRAFT, incidentContextFromDraft, incidentContextToDraft, type IncidentContext } from './incident';
 import { finishedStatus, isRunStop, recoverBudgetReport } from './replyOutcome';
@@ -617,13 +618,13 @@ const App: React.FC = () => {
               >
                 历史
               </button>
-              <div className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-tint ring-1 ring-accent-line/35 min-[360px]:flex">
+              <div className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-tint ring-1 ring-accent-line/35 min-[400px]:flex">
                 <svg viewBox="0 0 24 24" className="h-4 w-4 text-accent" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" />
                 </svg>
               </div>
               <div className="flex min-w-0 items-baseline gap-2">
-                <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">DevSentinel</h1>
+                <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground sm:shrink-0">DevSentinel</h1>
                 {showInvestigation && activeInvestigation && (
                   <span className="hidden min-w-0 truncate text-xs text-muted sm:inline" title={investigationTitle(activeInvestigation)}>
                     {investigationTitle(activeInvestigation)}
@@ -631,13 +632,18 @@ const App: React.FC = () => {
                 )}
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
-                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${loading ? 'animate-pulse bg-accent-line' : 'bg-success'}`} />
+                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full max-[400px]:hidden ${loading ? 'animate-pulse bg-accent-line' : 'bg-success'}`} />
                 <span role="status">{!historyLoaded ? '加载中' : runCommand === 'cancel' ? '取消中' : stopping ? '停止中'
                   : syncing ? '正在同步' : pendingApproval ? '待审批' : loading ? (showInvestigation ? '诊断中' : '运行中') : '就绪'}</span>
                 {currentRun?.status === 'running' && (
                   <ElapsedTime key={currentRun.startedAt} startedAt={currentRun.startedAt} />
                 )}
               </div>
+              {showInvestigation && activeInvestigation && latestTurn && (
+                <HandoffButton key={`${activeInvestigation.id}:${latestTurn.id}`} apiUrl={API_URL}
+                  investigationId={activeInvestigation.id} runId={latestTurn.id}
+                  question={turns[0].question} busy={loading} />
+              )}
               <ThemeToggle />
             </div>
           </div>
