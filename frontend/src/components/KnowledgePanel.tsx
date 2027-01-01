@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { knowledgeRequest, runStatusLabels, type HistoricalCase, type Knowledge } from '../knowledge';
+import { knowledgeRequest, runStatusLabels, type AuthorizedSource, type HistoricalCase, type Knowledge } from '../knowledge';
 import MemoryForm from './MemoryForm';
 import AttributionPanel from './AttributionPanel';
 import type { IncidentContext } from '../incident';
 
-export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports, onIncidentContext, onUnknownUsage }: {
+export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports, onIncidentContext, onUnknownUsage, onSources }: {
   apiUrl: string; investigationId: string; runId: string; question: string; busy: boolean;
   onBudgetReports?: (investigationId: string, reports: Record<string, string>) => void;
   onIncidentContext?: (investigationId: string, context: IncidentContext | null | undefined) => void;
   onUnknownUsage?: (runId: string | null) => void;
+  onSources?: (snapshot?: { runId: string; sources: AuthorizedSource[] }) => void;
 }) {
   const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
   const [cases, setCases] = useState<HistoricalCase[]>([]);
@@ -28,6 +29,8 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
     ]).then(([state, memories]) => {
       if (controller.signal.aborted) return;
       setKnowledge(state);
+      const sources = state.sources;
+      onSources?.(sources?.every((row) => row.investigation_id === investigationId) ? { runId, sources } : undefined);
       onIncidentContext?.(investigationId, state.incident_context);
       onUnknownUsage?.(state.usage.some((row) => row.run_id === runId && row.total_tokens === null) ? runId : null);
       setCases(memories.cases);
@@ -36,10 +39,12 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
         ? { [runId]: state.budget_report } : {});
       if (Object.keys(reports).length > 0) onBudgetReports?.(investigationId, reports);
     }).catch((failure) => {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : '资料暂时无法读取。');
+      if (controller.signal.aborted) return;
+      onSources?.(undefined);
+      setError(failure instanceof Error ? failure.message : '资料暂时无法读取。');
     });
     return () => { controller.abort(); editorRequest.current?.abort(); };
-  }, [apiUrl, investigationId, runId, busy, refresh, onBudgetReports, onIncidentContext, onUnknownUsage]);
+  }, [apiUrl, investigationId, runId, busy, refresh, onBudgetReports, onIncidentContext, onUnknownUsage, onSources]);
 
   const editCase = async (row: HistoricalCase) => {
     editorRequest.current?.abort();
@@ -91,6 +96,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
           {knowledge.incident_context && <p className="text-xs leading-5 text-muted">证据按各轮事故范围快照关联；所填环境、时间和发布版本仍需核对工具原文。</p>}
           {(knowledge.sources?.length ?? 0) > 0 && <section aria-label="授权来源" className="rounded-lg border border-line bg-canvas p-3">
             <h3 className="font-medium text-foreground">本调查授权来源 · {knowledge.sources?.length}</h3>
+            <p className="mt-1 text-xs leading-5 text-muted">后端已保存这些文件的文本。继续追问时仍能读取，工具返回的片段可能发送给模型。</p>
             <div className="mt-2 space-y-2">
               {knowledge.sources?.map((source) => (
                 <div key={source.source_id} className="text-xs leading-5 text-secondary">
@@ -159,6 +165,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
             <MemoryForm key={`${current?.case_id ?? investigationId}:${current?.revision ?? 0}`}
               apiUrl={apiUrl} investigationId={investigationId} runId={confirmationRun} symptom={question}
               current={current} evidence={evidence}
+              context={(editing ? editorKnowledge : knowledge)?.incident_context}
               onSaved={(message) => { setNotice(message); setEditing(null); setRefresh((value) => value + 1); }} />
           </>}
           {revisions.length > 0 && <details className="text-xs text-muted">

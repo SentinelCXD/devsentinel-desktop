@@ -61,6 +61,7 @@ export default function InvestigationActionDialog({ action, title, onCancel, onC
         ) : (
           <p id={descriptionId} className="text-sm leading-6 text-secondary [overflow-wrap:anywhere]">
             将「{title.slice(0, TITLE_LIMIT)}{title.length > TITLE_LIMIT ? '…' : ''}」移到「最近删除」。你可以在那里恢复调查。
+            此操作保留本机历史和后端的日志、证据与案例，已发送的内容也无法收回。
           </p>
         )}
         <div className="mt-4 flex justify-end gap-2">

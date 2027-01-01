@@ -13,6 +13,7 @@ import ApprovalModal, { type ApprovalEvent } from './components/ApprovalModal';
 import InvestigationHistory from './components/InvestigationHistory';
 import ThemeToggle from './components/ThemeToggle';
 import KnowledgePanel from './components/KnowledgePanel';
+import RequestPreview from './components/SendPreview';
 import HandoffButton from './components/HandoffButton';
 import IncidentContextForm from './components/IncidentContextForm';
 import { EMPTY_INCIDENT_DRAFT, incidentContextFromDraft, incidentContextToDraft, type IncidentContext } from './incident';
@@ -20,31 +21,14 @@ import { finishedStatus, isRunStop, recoverBudgetReport } from './replyOutcome';
 import { investigationTitle, loadInvestigations, saveInvestigations, type Investigation, type InvestigationTurn, type Reply } from './investigations';
 import { addSourceFiles, type SourceAttachment } from './sources';
 import { needsRecovery, pendingFromRun, recoverReply, watchRun } from './runRecovery';
+import { developerRequest as prepareDeveloperRequest, investigationRequest, type SendRequest, type TurnTarget } from './submission';
+import type { AuthorizedSource } from './knowledge';
 
 const API_URL = import.meta.env.VITE_AGENT_API_URL ?? 'http://127.0.0.1:8000/api/agent';
 const NEAR_BOTTOM_PX = 48;
 
-type TurnTarget = { id: string; turn_id: string };
-
-type SendRequest = {
-  endpoint: 'diagnose_agent' | 'diagnose_workflow' | 'chat' | 'chat_once' | 'diagnose_structured' | 'extract_fault';
-  messages: (Message & { investigation?: TurnTarget })[];
-  mockError?: string;
-  incidentContext?: IncidentContext;
-  sources?: SourceAttachment[];
-};
-
 const EMPTY_REPLY: Reply = { output: '', thinking: '', usage: null, steps: [], run: null, error: null };
 const EMPTY_TURNS: InvestigationTurn[] = [];
-
-function investigationRequest(id: string, turn: InvestigationTurn, incidentContext?: IncidentContext, sources: SourceAttachment[] = []): SendRequest {
-  return {
-    endpoint: 'diagnose_agent',
-    messages: [{ role: 'user', content: turn.question, investigation: { id, turn_id: turn.id } }],
-    incidentContext,
-    sources,
-  };
-}
 
 function withIncidentContext(previous: Investigation[], investigationId: string, context: IncidentContext | null | undefined): Investigation[] {
   if (!context) return previous;
@@ -65,7 +49,9 @@ const App: React.FC = () => {
   const [readingSources, setReadingSources] = useState(false);
   const sourceSelection = useRef(0);
   const [sourceError, setSourceError] = useState('');
-  const [retrySources, setRetrySources] = useState<SourceAttachment[]>([]);
+  const [retrySources, setRetrySources] = useState<SendRequest['body']['sources']>();
+  const [savedSources, setSavedSources] = useState<{ runId: string; sources: AuthorizedSource[] }>();
+  const [preview, setPreview] = useState<{ request: SendRequest; retry: boolean } | null>(null);
   const [history, setHistory] = useState<Message[]>([]);
   const [structured, setStructured] = useState<DiagnosisResult | null>(null);
   const [pendingApproval, setPendingApproval] = useState<ApprovalEvent | null>(null);
@@ -93,16 +79,7 @@ const App: React.FC = () => {
   const turns = activeInvestigation?.turns ?? EMPTY_TURNS;
   const latestTurn = turns.at(-1);
   const latestTurnId = latestTurn?.id;
-  const lastRequest = showInvestigation
-    ? activeId && latestTurn
-      ? investigationRequest(
-        activeId,
-        latestTurn,
-        activeInvestigation?.incident_context,
-        retrySources,
-      )
-      : null
-    : developerRequest;
+  const currentTarget = showInvestigation && activeId && latestTurnId ? { id: activeId, turn_id: latestTurnId } : undefined;
   const currentRun = showInvestigation ? latestTurn?.run : reply.run;
   const recoveryId = showInvestigation && needsRecovery(currentRun) ? latestTurnId : undefined;
   const syncing = Boolean(recoveryId && currentRun?.status === 'interrupted');
@@ -251,7 +228,8 @@ const App: React.FC = () => {
     if (abortRef.current || loading) return;
     setCommandError('');
     scrollToLatest();
-    const { endpoint, messages } = request;
+    const { endpoint, body } = request;
+    const { messages } = body;
     const target = messages.at(-1)?.investigation;
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/purity -- send 仅由提交或重试事件调用，在此记录本轮真实开始时间。
@@ -278,9 +256,7 @@ const App: React.FC = () => {
       const res = await fetch(`${API_URL}/${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, collaboration: endpoint === 'diagnose_agent',
-          incident_context: request.incidentContext, mock_error: request.mockError || undefined,
-          sources: request.sources?.length ? request.sources.map(({ name, content }) => ({ name, content })) : undefined }),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
       controller.signal.throwIfAborted();
@@ -336,6 +312,8 @@ const App: React.FC = () => {
             return;
           }
           if (isTimelineEvent(evt)) {
+            // 服务端已保存本轮及来源，后续同轮重试只需原标识。此前断开时重试仍需重新核对文件。
+            if (target && evt.type === 'step' && evt.name === 'diagnosis_context') setRetrySources(undefined);
             if (evt.type === 'step_result' && evt.name === 'budget_summary') budgetSummary = true;
             if (evt.type === 'step_result' && evt.name === 'incident_context' && target && evt.data && typeof evt.data === 'object') {
               const scope = evt.data as { investigation_id?: string; run_id?: string; incident_context?: IncidentContext };
@@ -391,7 +369,7 @@ const App: React.FC = () => {
   const stopRequest = async (action: 'stop' | 'cancel' = 'stop') => {
     if (!loading || stopping) return;
     const controller = abortRef.current;
-    const target = lastRequest?.messages.at(-1)?.investigation;
+    const target = currentTarget;
     if (!target) {
       controller?.abort();
     } else {
@@ -415,34 +393,32 @@ const App: React.FC = () => {
   };
 
   const retryLastRequest = () => {
-    if (!lastRequest || abortRef.current) return;
-    send(lastRequest);
-    composerRef.current?.focus({ preventScroll: true });
+    if (loading || preview || abortRef.current) return;
+    const request = showInvestigation
+      ? activeId && latestTurn && investigationRequest(activeId, latestTurn, activeInvestigation?.incident_context, retrySources)
+      : developerRequest;
+    if (request) setPreview({ request, retry: true });
   };
 
-  const handleDiagnose = () => {
-    let context = activeInvestigation?.incident_context;
-    if (!activeId) {
-      try {
-        context = incidentContextFromDraft(incidentDraft);
-        setIncidentError('');
-      } catch (error) {
-        setIncidentError(error instanceof Error ? error.message : '请检查事故上下文。');
-        return;
-      }
+  const confirmSend = () => {
+    if (!preview || loading || abortRef.current) return;
+    const { request, retry } = preview;
+    const message = request.body.messages.at(-1)!;
+    if (message.investigation && !retry) {
+      const { id, turn_id } = message.investigation;
+      // eslint-disable-next-line react-hooks/purity -- 仅在点击确认发送时计时，取消预览不创建历史记录。
+      const turn: InvestigationTurn = { ...EMPTY_REPLY, id: turn_id, question: message.content, sentAt: Date.now() };
+      setRetrySources(request.body.sources);
+      setActiveId(id);
+      setInvestigations((prev) => activeId ? prev.map((investigation) => investigation.id === id
+        ? { ...investigation, draft: '', turns: [...investigation.turns, turn] }
+        : investigation) : [{ id, draft: '', turns: [turn], incident_context: request.body.incident_context }, ...prev]);
+      setPrompt('');
+      setSources([]);
+      setSourceError('');
     }
-    // eslint-disable-next-line react-hooks/purity -- handleDiagnose 仅由表单提交事件调用，时间需要在发送时取得。
-    const turn: InvestigationTurn = { ...EMPTY_REPLY, id: crypto.randomUUID(), question: prompt, sentAt: Date.now() };
-    const id = activeId ?? turn.id;
-    setRetrySources(sources);
-    setActiveId(id);
-    setInvestigations((prev) => activeId ? prev.map((investigation) => investigation.id === id
-      ? { ...investigation, draft: '', turns: [...investigation.turns, turn] }
-      : investigation) : [{ id, draft: '', turns: [turn], incident_context: context }, ...prev]);
-    setPrompt('');
-    setSources([]);
-    setSourceError('');
-    send(investigationRequest(id, turn, context, sources));
+    setPreview(null);
+    void send(request);
   };
 
   const handleSourceSelected = async (files: File[]) => {
@@ -463,27 +439,29 @@ const App: React.FC = () => {
   };
 
   const handleSubmit = () => {
-    if (!historyLoaded || loading || abortRef.current ||
+    if (!historyLoaded || loading || preview || abortRef.current ||
         (mode === 'diagnose_agent' && (syncUnavailable || readingSources || sourceError))) return;
     if (mode === 'approval') {
       send({
         endpoint: 'diagnose_agent',
-        messages: [{ role: 'user', content: '审批联调' }],
-        mockError: 'approval',
+        body: { messages: [{ role: 'user', content: '审批联调' }], collaboration: true, mock_error: 'approval' },
       });
       return;
     }
     if (!prompt.trim()) return;
     if (mode === 'diagnose_agent') {
-      handleDiagnose();
+      try {
+        const context = activeId ? activeInvestigation?.incident_context : incidentContextFromDraft(incidentDraft);
+        const turn = { id: crypto.randomUUID(), question: prompt };
+        setIncidentError('');
+        setPreview({ request: investigationRequest(activeId ?? turn.id, turn, context, sources), retry: false });
+      } catch (error) {
+        setIncidentError(error instanceof Error ? error.message : '请检查事故上下文。');
+      }
       return;
     }
-    const message = { role: 'user', content: prompt } as const;
-    if (mode === 'chat') {
-      send({ endpoint: streamMode ? 'chat' : 'chat_once', messages: [...history, message], mockError });
-    } else {
-      send({ endpoint: mode, messages: [message] });
-    }
+    const endpoint = mode === 'chat' && !streamMode ? 'chat_once' : mode;
+    setPreview({ request: prepareDeveloperRequest(endpoint, prompt, history, mockError), retry: false });
   };
 
   // 人工审批决议：先收掉弹窗和时间线状态（不等网络），再 POST 唤醒后端挂起的 agent_loop。
@@ -493,7 +471,7 @@ const App: React.FC = () => {
     const approval = pendingApproval;
     if (!approval) return;
     setPendingApproval(null);
-    updateReply(lastRequest?.messages.at(-1)?.investigation, (prev) => ({
+    updateReply(currentTarget, (prev) => ({
       ...prev,
       steps: resolveApproval(prev.steps, approval.approval_id, approved),
     }));
@@ -550,7 +528,8 @@ const App: React.FC = () => {
     setReadingSources(false);
     setSources([]);
     setSourceError('');
-    setRetrySources([]);
+    setRetrySources(undefined);
+    setSavedSources(undefined);
     setStructured(null);
     setFaultInfo(null);
     setPendingApproval(null);
@@ -710,7 +689,7 @@ const App: React.FC = () => {
               {activeId && latestTurn && <KnowledgePanel key={activeId} apiUrl={API_URL}
                 investigationId={activeId} runId={latestTurn.id} question={turns[0]?.question ?? latestTurn.question}
                 busy={loading} onBudgetReports={recoverBudgetReports} onIncidentContext={recoverIncidentContext}
-                onUnknownUsage={setUnknownUsageRun} />}
+                onUnknownUsage={setUnknownUsageRun} onSources={setSavedSources} />}
             </div>
             <div hidden={showInvestigation} className="flex flex-col gap-5">
               <ThinkingBlock thinking={reply.thinking} />
@@ -778,6 +757,8 @@ const App: React.FC = () => {
         </footer>
       </div>
 
+      {preview && <RequestPreview apiUrl={API_URL} {...preview} onCancel={() => setPreview(null)} onSend={confirmSend}
+        savedSources={savedSources && savedSources.runId === latestTurnId ? savedSources.sources : undefined} />}
       {pendingApproval && <ApprovalModal approval={pendingApproval} onResolve={handleApproval}
         onStop={() => stopRequest()} onCancel={showInvestigation ? () => stopRequest('cancel') : undefined}
         stopping={stopping} commandError={commandError} />}

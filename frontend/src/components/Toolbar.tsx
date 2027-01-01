@@ -3,10 +3,10 @@ import type { ComposerMode } from '../type';
 import { MAX_SOURCE_COUNT, type SourceAttachment } from '../sources';
 
 const DEVELOPER_MODES = {
-  chat: { label: '普通聊天', action: '发送消息' },
-  diagnose_workflow: { label: '工作流诊断', action: '运行工作流' },
-  diagnose_structured: { label: '结构化诊断', action: '生成诊断' },
-  extract_fault: { label: '提取故障要素', action: '提取要素' },
+  chat: { label: '普通聊天', action: '预览消息' },
+  diagnose_workflow: { label: '工作流诊断', action: '预览工作流' },
+  diagnose_structured: { label: '结构化诊断', action: '预览请求' },
+  extract_fault: { label: '提取故障要素', action: '预览请求' },
   approval: { label: '审批联调', action: '运行审批联调' },
 } satisfies Record<Exclude<ComposerMode, 'diagnose_agent'>, { label: string; action: string }>;
 
@@ -44,7 +44,7 @@ export default function Toolbar({ inputRef, ...props }: {
     (approvalDemo || props.prompt.trim().length > 0);
   let inputLabel = '故障描述';
   let placeholder = '粘贴报错或描述故障现象…';
-  let action = '发起诊断';
+  let action = '预览并诊断';
   if (mode !== 'diagnose_agent') {
     action = DEVELOPER_MODES[mode].action;
     if (mode === 'chat') {
@@ -54,7 +54,7 @@ export default function Toolbar({ inputRef, ...props }: {
   } else if (hasInvestigation) {
     inputLabel = '追问或补充信息';
     placeholder = '继续追问或补充故障信息…';
-    action = '继续追问';
+    action = '预览追问';
   }
 
   return (
@@ -183,7 +183,7 @@ export default function Toolbar({ inputRef, ...props }: {
 
         <div className="ml-auto flex items-center gap-2">
           <span className="hidden text-xs text-subtle lg:inline">
-            {props.loading ? 'Esc 停止' : !approvalDemo && 'Enter 发送 · Shift + Enter 换行'}
+            {props.loading ? 'Esc 停止' : !approvalDemo && 'Enter 预览 · Shift + Enter 换行'}
           </span>
           {props.loading && props.onCancel && (
             <button
@@ -212,7 +212,8 @@ export default function Toolbar({ inputRef, ...props }: {
             <button
               type="submit"
               disabled={!canSend}
-              title={approvalDemo ? undefined : 'Enter 发送，Shift + Enter 换行'}
+              aria-haspopup={approvalDemo ? undefined : 'dialog'}
+              title={approvalDemo ? undefined : 'Enter 预览，Shift + Enter 换行'}
               className="min-h-9 rounded-lg bg-action px-3.5 text-xs font-semibold text-on-action transition hover:bg-action-hover disabled:bg-interactive disabled:text-subtle"
             >
               {action}
