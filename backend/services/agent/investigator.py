@@ -43,6 +43,7 @@ async def investigate_task(runtime: "DiagnosisRuntime", goal: str, selected: lis
             "使用工具补充现场证据，保留返回的 evidence_id；历史经验不能代替现场证据。"
             "缺少运行身份、生效配置或复测时必须保留缺口，不能声称人工确认。"
             "incident_context 是用户声明的调查范围，不是已验证证据；工具结果仍需核对所属环境、时间和发布。"
+            "发布需核对成功部署 SHA 与实际 diff，按精确请求/Trace ID 关联业务日志，样本不能外推到全量。"
             "结束时只输出 JSON：status(candidate或insufficient)、summary、evidence_ids、gaps。"
             "summary 最多1400字，evidence_ids 最多8项，gaps 最多6项且每项最多200字。"
         ) + source_prompt(runtime.source_ids)}, {"role": "user", "content": json.dumps({

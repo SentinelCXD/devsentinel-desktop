@@ -14,8 +14,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .attribution import build_attribution
 from .evidence_store import EvidenceStore
 from .memory_store import MemoryStore
+from .run_store import RunStore
+from .source_store import sources_for_investigation
 from .storage import connect
 from .tools import _truncate
 
@@ -88,28 +91,26 @@ def validate_evidence_ids(evidence_ids: list[str], available_ids: set[str]) -> N
 
 
 def _latest_answer(investigation_id: str, run_id: str | None) -> str:
-    """读取最近已保存的 assistant 回复；旧数据库没有消息表时返回空。"""
+    """所选轮次没有回复时保持空白，避免把后续调查的归因写进旧报告。"""
 
     try:
         with connect() as db:
             rows = db.execute(
-                "SELECT turn_id, messages FROM investigation_turns "
-                "WHERE investigation_id=? ORDER BY sequence DESC",
-                (investigation_id,),
+                "SELECT messages FROM investigation_turns WHERE investigation_id=? "
+                "AND (? IS NULL OR turn_id=?) ORDER BY sequence DESC",
+                (investigation_id, run_id, run_id),
             ).fetchall()
     except sqlite3.OperationalError:
         return ""
 
-    ordered = rows
-    if run_id:
-        ordered = sorted(rows, key=lambda row: row["turn_id"] != run_id)
-    for row in ordered:
+    for row in rows:
         try:
             messages = json.loads(row["messages"])
         except (TypeError, json.JSONDecodeError):
             continue
         for message in reversed(messages):
-            if message.get("role") == "assistant" and isinstance(message.get("content"), str):
+            if (message.get("role") == "assistant" and not message.get("tool_calls")
+                    and isinstance(message.get("content"), str) and message["content"].strip()):
                 return message["content"]
     return ""
 
@@ -120,11 +121,24 @@ def _evidence_refs(rows: list[dict]) -> list[RCAEvidenceReference]:
             evidence_id=row["evidence_id"],
             run_id=row["run_id"],
             tool=row["tool"],
-            source=row["source"],
+            source=row["source"][:1200],
             excerpt=_truncate(row["observation"].splitlines(), 8)[:800] or "(空结果)",
         )
         for row in rows
     ]
+
+
+def _report_sources(investigation_id: str, run_id: str | None, *, latest: bool) -> list[str]:
+    """旧轮次只看结束前已登记的来源，避免后续上传影响旧报告的现场和取证缺口。"""
+    sources = sources_for_investigation(investigation_id)
+    if not sources or not run_id:
+        return []
+    state = RunStore().state(run_id, investigation_id)
+    # 两处时间均由本机服务以 UTC ISO 记录。没有生命周期记录的旧轮次只能依赖已存证据。
+    cutoff = state.get("finished_at") if state else None
+    if not cutoff and not latest:
+        return []
+    return [row["source_id"] for row in sources if not cutoff or row["created_at"] <= cutoff]
 
 
 def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCAReport:
@@ -149,17 +163,26 @@ def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCARep
         )
         visible_run_ids = {row["run_id"] for row in runs[:selected_index + 1]}
     rows = [row for row in store.evidence(investigation_id) if row["run_id"] in visible_run_ids]
-    refs = _evidence_refs(rows)
-    available_ids = {row.evidence_id for row in refs}
     cited_ids = extract_evidence_ids(answer)
-    invalid_ids = sorted(set(cited_ids) - available_ids)
-    valid_cited_ids = [evidence_id for evidence_id in cited_ids if evidence_id in available_ids]
-
+    all_ids = {row["evidence_id"] for row in rows}
+    invalid_ids = sorted(set(cited_ids) - all_ids)
+    valid_cited_ids = [evidence_id for evidence_id in cited_ids if evidence_id in all_ids]
     current = MemoryStore().current(investigation_id)
     case_run_id = current.get("confirmation_run_id") if current else None
     case_is_visible = current is not None and (
         case_run_id is None or case_run_id in visible_run_ids
     )
+    # 优先保留已引用的原文，再用最近的工具结果补满 v1 的 50 条索引。
+    overflow = len(rows) > 50
+    if overflow:
+        pinned = set(valid_cited_ids[:20])
+        if case_is_visible:
+            pinned.update(item["evidence_id"] for item in current.get("evidence", []) if item["evidence_id"] in all_ids)
+        remaining = [row["evidence_id"] for row in rows if row["evidence_id"] not in pinned]
+        pinned.update(remaining[-(50 - len(pinned)):])
+        rows = [row for row in rows if row["evidence_id"] in pinned]
+    refs = _evidence_refs(rows)
+    available_ids = {row.evidence_id for row in refs}
     if case_is_visible and current["status"] == "active":
         status: RCA_STATUS = "confirmed"
         summary = current["root_cause"]
@@ -177,7 +200,7 @@ def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCARep
         next_steps = ["按适用条件复测并记录结果；如现场条件变化，重新核对本案例是否仍适用。"]
     elif case_is_visible and current["status"] == "retracted":
         status = "retracted"
-        summary = answer or current["root_cause"]
+        summary = (answer or current["root_cause"])[:4000]
         assertions = [RCAAssertion(
             kind="hypothesis",
             status="contradicted",
@@ -198,7 +221,7 @@ def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCARep
                 kind="hypothesis",
                 status="candidate",
                 text=_truncate(answer.splitlines(), 30)[:2400],
-                evidence_ids=valid_cited_ids,
+                evidence_ids=valid_cited_ids[:20],
             ))
         gaps = ["根因尚未经过用户明确确认和归档。"]
         if not rows:
@@ -223,6 +246,20 @@ def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCARep
             for row in rows[-20:]
         ] + assertions
 
+    scope = store.run_context(selected_run_id) if selected_run_id else None
+    sources = _report_sources(investigation_id, selected_run_id, latest=bool(runs and selected_run == runs[-1]))
+    attribution = build_attribution(rows, scope, source_ids=sources)
+    assertions = [
+        RCAAssertion(kind="fact", status="observed", text=text, evidence_ids=ids)
+        for text, ids in attribution.facts
+    ] + assertions
+    if overflow:
+        gaps.append("证据超过报告上限，仅索引优先引用和近期的 50 条，归因基于该范围。")
+    if len(cited_ids) > 20:
+        gaps.append("回复引用超过 20 条，候选和无效引用索引分别最多展示 20 条。")
+    gaps.extend(attribution.gaps)
+    next_steps.extend(attribution.next_steps)
+
     citation_status: Literal["none", "valid", "invalid"]
     if not cited_ids:
         citation_status = "valid" if any(
@@ -230,7 +267,7 @@ def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCARep
         ) else "none"
     elif invalid_ids:
         citation_status = "invalid"
-        gaps.append("回复中存在无法回查的证据引用：" + "、".join(invalid_ids))
+        gaps.insert(0, "回复中存在无法回查的证据引用：" + "、".join(invalid_ids[:20]))
     else:
         citation_status = "valid"
 
@@ -240,6 +277,9 @@ def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCARep
         [evidence_id for assertion in assertions for evidence_id in assertion.evidence_ids],
         available_ids,
     )
+    gaps = list(dict.fromkeys(gaps))
+    if len(gaps) > 20:
+        gaps = gaps[:19] + ["缺口超过展示上限。样本不代表全量影响，请回查时间窗、版本和原始记录。"]
     return RCAReport(
         investigation_id=investigation_id,
         run_id=selected_run_id,
@@ -249,8 +289,8 @@ def build_rca_report(investigation_id: str, run_id: str | None = None) -> RCARep
         assertions=assertions,
         evidence=refs,
         citation_status=citation_status,
-        invalid_evidence_ids=invalid_ids,
-        gaps=list(dict.fromkeys(gaps)),
-        next_steps=list(dict.fromkeys(next_steps)),
+        invalid_evidence_ids=invalid_ids[:20],
+        gaps=gaps,
+        next_steps=list(dict.fromkeys(next_steps))[:20],
         generated_at=datetime.now(timezone.utc).isoformat(),
     )

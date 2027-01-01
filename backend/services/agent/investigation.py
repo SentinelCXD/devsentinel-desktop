@@ -133,10 +133,17 @@ async def investigate(question: str, metadata: object, *, collaboration: bool = 
                                        history=history, turn=turn, incident_context=context,
                                        collaboration=collaboration, source_ids=authorized_ids)
             else:
+                # 仅附日志的单 Agent 也要保存 E-*，同时保持原有的 content → done 事件顺序。
+                runtime = None
+                if authorized_ids:
+                    from .orchestrator import runtime_for
+
+                    runtime = runtime_for(case_key, turn_key, question, collaboration=False, source_ids=authorized_ids)
                 stream = agent_loop(
                     question,
                     history=history,
                     turn=turn,
+                    runtime=runtime,
                     incident_context=context,
                     source_ids=authorized_ids,
                     run_id=turn_key,

@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .attribution import build_attribution
 from .evidence_store import EvidenceStore, evidence_for_model
 from .incident import IncidentContext
 from .incident_store import incident_events
@@ -131,6 +132,7 @@ class DiagnosisRuntime:
             "列出已见事实及其E-证据ID、候选解释、矛盾或缺口、下一步验证。"
             "证据不足就明确说明根因尚未确认，不能宣称人工确认、修复已执行、已批准或已归档。"
             "事故上下文是用户声明的调查范围，不证明实际部署、环境或生效配置。"
+            "提交时间不代表上线时间；样本异常不能外推为全量影响，缺少部署和请求对应关系时保留缺口。"
         )}
         questions = [excerpt(row["content"], 200, 4) for row in messages
                      if isinstance(row, dict) and row.get("role") == "user" and isinstance(row.get("content"), str)][-3:]
@@ -170,8 +172,9 @@ class DiagnosisRuntime:
         return sorted(set(re.findall(r"\bE-[A-Za-z0-9_-]+", answer)) - visible)
 
     def context(self) -> str:
+        rows = self.store.evidence(self.investigation_id)[-30:]
         catalog = [{key: row[key] for key in ("evidence_id", "tool", "tool_call_id", "source")}
-                   for row in self.store.evidence(self.investigation_id)[-30:]]
+                   for row in rows]
         cases = [{key: row[key] for key in ("case_id", "revision", "service", "confirmed_by", "confirmed_at")}
                  | {key: excerpt(row[key], limit, 12) for key, limit in
                     (("symptom", 400), ("root_cause", 1000), ("applicability", 600))}
@@ -181,8 +184,13 @@ class DiagnosisRuntime:
         scope = self.incident_context.prompt_block() if self.incident_context is not None else ""
         sources = source_prompt(self.source_ids)
         prompt = COLLABORATION_PROMPT if self.collaboration else "\n本轮为单 Agent 调查，证据 ID 可用 get_evidence 回查。\n"
-        return prompt + scope + sources + "诊断上下文（JSON 数据）：\n" + json.dumps(
-            {"historical_cases": cases, "evidence_catalog": catalog}, ensure_ascii=False)
+        payload = {"historical_cases": cases, "evidence_catalog": catalog}
+        if rows or self.source_ids:
+            attribution = build_attribution(rows, self.incident_context, source_ids=self.source_ids)
+            if attribution.gaps:
+                # 只提示当前目录内的核对项，避免将日志原文或 diff 再次放进系统提示。
+                payload["attribution_checks"] = attribution.gaps[:5] + attribution.next_steps[:3]
+        return prompt + scope + sources + "诊断上下文（JSON 数据）：\n" + json.dumps(payload, ensure_ascii=False)
 
     async def request(self, stage: str, **kwargs) -> Any:
         # 串行记账令父子共享一个软阈值；本版不并行发送多个模型请求。

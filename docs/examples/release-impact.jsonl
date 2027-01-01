@@ -1,0 +1,6 @@
+{"timestamp":"2026-12-16T12:00:00+08:00","service":"order-service","environment":"demo","event":"deployment","status":"success","release_id":"inventory-v2","deployment_id":"deploy-42","git_sha":"7f5ea33c80b8a30ee4e23dc8988dc2790ab135f5","previous_sha":"ee3ca4ee1fe2be94eecfd30ee430af964fc2dc31"}
+{"timestamp":"2026-12-16T04:01:01.250Z","service":"order-service","environment":"demo","event":"response","route":"/orders","status":504,"request_id":"req-1","trace_id":"trace-1","deployment_id":"deploy-42"}
+{"timestamp":"2026-12-16T12:01:01.100+08:00","service":"order-service","environment":"demo","event":"inventory_call","component":"inventory","result":"timeout","trace_id":"trace-1"}
+{"timestamp":"2026-12-16T04:01:03Z","service":"order-service","environment":"demo","event":"retry","route":"/orders","status":200,"request_id":"req-1","trace_id":"trace-1","deployment_id":"deploy-42"}
+{"timestamp":"2026-12-16T04:01:04Z","service":"order-service","environment":"demo","event":"response","route":"/orders","status":200,"request_id":"req-10","trace_id":"trace-10","deployment_id":"deploy-42"}
+{"timestamp":"2026-12-16T04:01:05Z","service":"order-service","environment":"staging","event":"response","route":"/orders","status":500,"request_id":"req-1","trace_id":"trace-1","deployment_id":"deploy-99"}
