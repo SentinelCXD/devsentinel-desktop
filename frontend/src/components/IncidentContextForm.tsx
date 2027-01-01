@@ -58,6 +58,10 @@ export default function IncidentContextForm({ value, onChange, locked, hasContex
           <p className="text-xs text-muted">时间按本机时区 {timeZone} 填写，保存为 UTC。</p>
           <details className="min-w-0 border-t border-line pt-3" open={locked && hasContext ? true : undefined}>
             <summary className="cursor-pointer text-xs text-secondary">更多上下文：编号、发布、请求与影响</summary>
+            {!locked && <p className="mt-2 text-xs leading-5 text-muted">
+              可同时附上部署和业务日志（JSONL 或 key=value）。请保留带时区的时间、服务、环境、成功状态和完整 SHA。
+              有 previous_sha 时可对比发布前后代码；请求与 Trace 按完整 ID 匹配。
+            </p>}
             <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
               {textInput('incident_id', '事故编号', 200, 'INC-1234')}
               <label className="block min-w-0 text-xs text-muted">严重程度
@@ -70,7 +74,7 @@ export default function IncidentContextForm({ value, onChange, locked, hasContex
               {textInput('region', '区域', 120, 'cn-east-1')}
               {textInput('cluster', '集群', 160, 'orders-prod')}
               {textInput('namespace', 'Namespace', 160, 'commerce')}
-              {textInput('release_id', '发布版本 / 镜像', 200, 'release-2026.12.24')}
+              {textInput('release_id', '发布版本 / 镜像 / 完整 SHA', 200, 'release-2026.12.24')}
               {textInput('deployment_id', '部署 / 变更编号', 200, 'deploy-5678')}
               {textArea('request_ids', '请求 ID（每行一个）', 'req-abc123')}
               {textArea('trace_ids', 'Trace ID（每行一个）', 'trace-abc123')}

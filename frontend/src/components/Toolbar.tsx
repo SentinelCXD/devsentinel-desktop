@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import type { ComposerMode } from '../type';
-import type { SourceAttachment } from '../sources';
+import { MAX_SOURCE_COUNT, type SourceAttachment } from '../sources';
 
 const DEVELOPER_MODES = {
   chat: { label: '普通聊天', action: '发送消息' },
@@ -30,15 +30,17 @@ export default function Toolbar({ inputRef, ...props }: {
   onCancel?: () => void;
   mockError: string;
   onMockErrorChange: (v: string) => void;
-  source: SourceAttachment | null;
+  sources: SourceAttachment[];
+  readingSources: boolean;
   sourceError: string;
-  onSourceSelected: (file: File | undefined) => void;
-  onSourceRemove: () => void;
+  onSourceSelected: (files: File[]) => void;
+  onSourceRemove: (index?: number) => void;
   viewAction?: { label: string; onClick: () => void };
 }) {
   const { mode, hasInvestigation } = props;
   const approvalDemo = mode === 'approval';
-  const canSend = !props.loading && !(mode === 'diagnose_agent' && props.syncUnavailable) &&
+  const canSend = !props.loading && !(mode === 'diagnose_agent' &&
+    (props.syncUnavailable || props.readingSources || props.sourceError)) &&
     (approvalDemo || props.prompt.trim().length > 0);
   let inputLabel = '故障描述';
   let placeholder = '粘贴报错或描述故障现象…';
@@ -90,25 +92,32 @@ export default function Toolbar({ inputRef, ...props }: {
           <label className="min-h-8 cursor-pointer rounded-md px-2 py-1.5 text-secondary ring-1 ring-line-strong transition hover:bg-interactive has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
             <input
               type="file"
-              accept=".log,.txt,text/plain"
+              multiple
+              accept=".log,.txt,.jsonl,.ndjson,text/plain"
               className="sr-only"
-              disabled={props.loading}
+              disabled={props.loading || props.readingSources || props.sources.length >= MAX_SOURCE_COUNT}
               onChange={(event) => {
-                props.onSourceSelected(event.target.files?.[0]);
+                props.onSourceSelected(Array.from(event.target.files ?? []));
                 event.currentTarget.value = '';
               }}
             />
-            选择日志文件
+            {props.readingSources ? '正在读取…' : '选择日志文件'}
           </label>
-          {props.source && (
-            <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-accent-tint px-2 py-1.5 text-accent">
-              <span className="max-w-[min(16rem,60vw)] truncate">{props.source.name}</span>
-              <span className="text-[11px] text-muted">{Math.ceil(props.source.bytes / 1024)} KiB</span>
-              <button type="button" aria-label="移除已选择日志" onClick={props.onSourceRemove} className="px-1 text-muted hover:text-foreground">×</button>
+          {props.sources.map((source, index) => (
+            <span key={`${index}:${source.name}`} className="flex min-w-0 items-center gap-1.5 rounded-md bg-accent-tint px-2 py-1.5 text-accent">
+              <span className="max-w-[min(13rem,54vw)] truncate" title={source.name}>{source.name}</span>
+              <span className="shrink-0 text-[11px] text-muted">{Math.ceil(source.bytes / 1024)} KiB</span>
+              <button type="button" aria-label={`移除已选择日志 ${source.name}`} disabled={props.readingSources}
+                onClick={() => props.onSourceRemove(index)} className="px-1 text-muted hover:text-foreground">×</button>
             </span>
-          )}
-          {props.sourceError && <span role="alert" className="text-danger">{props.sourceError}</span>}
-          {!props.source && !props.sourceError && <span className="text-subtle">只读取本次明确选择的 UTF-8 日志，最多 5 MiB</span>}
+          ))}
+          {props.sourceError && <span role="alert" className="min-w-0 text-danger [overflow-wrap:anywhere]">
+            未加入本次选择。{props.sourceError}
+            <button type="button" onClick={() => props.onSourceRemove()} className="ml-1 underline">忽略本次选择</button>
+          </span>}
+          {!props.sources.length && !props.sourceError && <span className="text-subtle">
+            可同时选择部署和业务日志 · UTF-8，每轮最多 {MAX_SOURCE_COUNT} 个，每个 5 MiB、20 万行
+          </span>}
         </div>
       )}
 

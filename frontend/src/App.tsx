@@ -17,7 +17,7 @@ import IncidentContextForm from './components/IncidentContextForm';
 import { EMPTY_INCIDENT_DRAFT, incidentContextFromDraft, incidentContextToDraft, type IncidentContext } from './incident';
 import { finishedStatus, isRunStop, recoverBudgetReport } from './replyOutcome';
 import { investigationTitle, loadInvestigations, saveInvestigations, type Investigation, type InvestigationTurn, type Reply } from './investigations';
-import { readSourceFile, type SourceAttachment } from './sources';
+import { addSourceFiles, type SourceAttachment } from './sources';
 import { needsRecovery, pendingFromRun, recoverReply, watchRun } from './runRecovery';
 
 const API_URL = import.meta.env.VITE_AGENT_API_URL ?? 'http://127.0.0.1:8000/api/agent';
@@ -60,9 +60,11 @@ const App: React.FC = () => {
   const [streamMode, setStreamMode] = useState(true);
   const [faultInfo, setFaultInfo] = useState<FaultInfo | null>(null);
   const [mockError, setMockError] = useState('');
-  const [source, setSource] = useState<SourceAttachment | null>(null);
+  const [sources, setSources] = useState<SourceAttachment[]>([]);
+  const [readingSources, setReadingSources] = useState(false);
+  const sourceSelection = useRef(0);
   const [sourceError, setSourceError] = useState('');
-  const [retrySource, setRetrySource] = useState<SourceAttachment | null>(null);
+  const [retrySources, setRetrySources] = useState<SourceAttachment[]>([]);
   const [history, setHistory] = useState<Message[]>([]);
   const [structured, setStructured] = useState<DiagnosisResult | null>(null);
   const [pendingApproval, setPendingApproval] = useState<ApprovalEvent | null>(null);
@@ -96,7 +98,7 @@ const App: React.FC = () => {
         activeId,
         latestTurn,
         activeInvestigation?.incident_context,
-        retrySource ? [retrySource] : [],
+        retrySources,
       )
       : null
     : developerRequest;
@@ -431,31 +433,37 @@ const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/purity -- handleDiagnose 仅由表单提交事件调用，时间需要在发送时取得。
     const turn: InvestigationTurn = { ...EMPTY_REPLY, id: crypto.randomUUID(), question: prompt, sentAt: Date.now() };
     const id = activeId ?? turn.id;
-    const selectedSource = source;
-    setRetrySource(selectedSource);
+    setRetrySources(sources);
     setActiveId(id);
     setInvestigations((prev) => activeId ? prev.map((investigation) => investigation.id === id
       ? { ...investigation, draft: '', turns: [...investigation.turns, turn] }
       : investigation) : [{ id, draft: '', turns: [turn], incident_context: context }, ...prev]);
     setPrompt('');
-    setSource(null);
+    setSources([]);
     setSourceError('');
-    send(investigationRequest(id, turn, context, selectedSource ? [selectedSource] : []));
+    send(investigationRequest(id, turn, context, sources));
   };
 
-  const handleSourceSelected = async (file: File | undefined) => {
-    if (!file) return;
+  const handleSourceSelected = async (files: File[]) => {
+    if (!files.length || readingSources) return;
+    const selection = ++sourceSelection.current;
+    setReadingSources(true);
     setSourceError('');
     try {
-      setSource(await readSourceFile(file));
+      const next = await addSourceFiles(sources, files);
+      if (selection === sourceSelection.current) setSources(next);
     } catch (error) {
-      setSource(null);
-      setSourceError(error instanceof Error ? error.message : '日志文件读取失败。');
+      if (selection === sourceSelection.current) {
+        setSourceError(error instanceof Error ? error.message : '日志文件读取失败。');
+      }
+    } finally {
+      if (selection === sourceSelection.current) setReadingSources(false);
     }
   };
 
   const handleSubmit = () => {
-    if (!historyLoaded || loading || abortRef.current || (mode === 'diagnose_agent' && syncUnavailable)) return;
+    if (!historyLoaded || loading || abortRef.current ||
+        (mode === 'diagnose_agent' && (syncUnavailable || readingSources || sourceError))) return;
     if (mode === 'approval') {
       send({
         endpoint: 'diagnose_agent',
@@ -537,9 +545,11 @@ const App: React.FC = () => {
     setHistory([]);
     setMode('diagnose_agent');
     setMockError('');
-    setSource(null);
+    sourceSelection.current += 1;
+    setReadingSources(false);
+    setSources([]);
     setSourceError('');
-    setRetrySource(null);
+    setRetrySources([]);
     setStructured(null);
     setFaultInfo(null);
     setPendingApproval(null);
@@ -744,10 +754,14 @@ const App: React.FC = () => {
                 onCancel={showInvestigation ? () => stopRequest('cancel') : undefined}
                 mockError={mockError}
                 onMockErrorChange={setMockError}
-                source={source}
+                sources={sources}
+                readingSources={readingSources}
                 sourceError={sourceError}
                 onSourceSelected={handleSourceSelected}
-                onSourceRemove={() => { setSource(null); setSourceError(''); }}
+                onSourceRemove={(index) => {
+                  if (index !== undefined) setSources((prev) => prev.filter((_, i) => i !== index));
+                  setSourceError('');
+                }}
                 viewAction={developerRequest ? {
                   label: showInvestigation ? '查看开发结果' : '返回调查',
                   onClick: switchView,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { knowledgeRequest, type HistoricalCase, type Knowledge } from '../knowledge';
 import MemoryForm from './MemoryForm';
+import AttributionPanel from './AttributionPanel';
 import type { IncidentContext } from '../incident';
 
 export default function KnowledgePanel({ apiUrl, investigationId, runId, question, busy, onBudgetReports, onIncidentContext, onUnknownUsage }: {
@@ -80,7 +81,11 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
 
   return (
     <details className="rounded-xl border border-line bg-surface px-4 py-3 text-sm">
-      <summary className="cursor-pointer font-medium text-foreground">证据与历史案例</summary>
+      <summary className="cursor-pointer font-medium text-foreground">
+        证据与历史案例
+        {rca?.assertions.some((a) => a.kind === 'fact' && a.text.startsWith('【')) &&
+          <span className="ml-2 text-xs font-normal text-accent">含发布与影响归因</span>}
+      </summary>
       <div className="mt-4 space-y-4">
         {notice && <p role="status" className="text-xs text-body">{notice}</p>}
         {busy && <p role="status" className="text-xs text-muted">调查进行中，结束后可核对证据和确认根因。</p>}
@@ -103,7 +108,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
               ))}
             </div>
           </section>}
-          {rca && <section aria-label="RCA 结论" className="space-y-3 rounded-lg border border-line bg-canvas p-3">
+          {rca && <section aria-label="RCA 结论" className="space-y-3 rounded-lg border border-line bg-canvas p-3 [overflow-wrap:anywhere]">
             <div className="flex items-center justify-between gap-3">
               <h3 className="font-medium text-foreground">RCA 结论</h3>
               <span className={`text-xs font-medium ${rcaStatusClass}`}>{rcaStatus}</span>
@@ -128,6 +133,8 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
                 )}
               </div>
             ))}
+            <AttributionPanel report={rca} context={knowledge.incident_context} records={knowledge.evidence}
+              sources={knowledge.sources} />
             {rca.gaps.length > 0 && <div>
               <p className="text-xs font-medium text-subtle">缺口</p>
               <ul className="mt-1 list-disc space-y-1 pl-4 text-xs leading-5 text-secondary">
@@ -148,7 +155,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
           <section aria-label="本次现场证据" className="space-y-2">
             <h3 className="font-medium text-foreground">本次现场证据 · {knowledge.evidence.length}</h3>
             {knowledge.evidence.length === 0 && <p className="text-xs text-muted">尚无可归档的工具证据。</p>}
-            {knowledge.evidence.map((row) => <details id={`evidence-${row.evidence_id}`} key={row.evidence_id} className="rounded-lg border border-line px-3 py-2 text-xs">
+            {knowledge.evidence.map((row) => <details id={`evidence-${row.evidence_id}`} tabIndex={-1} key={row.evidence_id} className="scroll-mt-3 rounded-lg border border-line px-3 py-2 text-xs [overflow-wrap:anywhere] target:border-accent-line">
               <summary className="cursor-pointer break-words text-body">{row.evidence_id} · {row.source}</summary>
               {row.incident_context && <p className="mt-2 break-words text-muted">调查范围：{row.incident_context.service ?? '服务未知'} · {row.incident_context.environment ?? '环境未知'} · {row.incident_context.release_id ?? '发布版本未知'}（用户声明）</p>}
               <pre className="mt-2 whitespace-pre-wrap break-words font-mono leading-5 text-muted">{row.observation}</pre>

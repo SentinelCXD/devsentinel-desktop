@@ -13,6 +13,7 @@ export type AuthorizedSource = {
 export type Evidence = {
   evidence_id: string;
   run_id: string;
+  args?: { source_id?: string };
   source: string;
   observation: string;
   investigation_id?: string;
