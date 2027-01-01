@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { knowledgeRequest, type HistoricalCase, type Knowledge } from '../knowledge';
+import { knowledgeRequest, runStatusLabels, type HistoricalCase, type Knowledge } from '../knowledge';
 import MemoryForm from './MemoryForm';
 import AttributionPanel from './AttributionPanel';
 import type { IncidentContext } from '../incident';
@@ -64,15 +64,7 @@ export default function KnowledgePanel({ apiUrl, investigationId, runId, questio
   const calls = usage.reduce((sum, row) => sum + row.sdk_requests, 0);
   const unknown = usage.some((row) => row.total_tokens === null);
   const latestRun = knowledge?.runs?.find((item) => item.run_id === runId);
-  const runLabel = latestRun?.status === 'awaiting_approval' ? '等待审批'
-    : latestRun?.status === 'running' || latestRun?.status === 'queued' ? '服务端运行中'
-    : latestRun?.status === 'stopping' ? '服务端停止中'
-    : latestRun?.status === 'completed' ? '已完成'
-    : latestRun?.status === 'limited' ? '预算停止'
-    : latestRun?.status === 'stopped' ? '已停止'
-    : latestRun?.status === 'cancelled' ? '已取消'
-    : latestRun?.status === 'interrupted' ? '已中断'
-    : latestRun?.status === 'failed' ? '失败' : null;
+  const runLabel = latestRun && runStatusLabels[latestRun.status];
   const rca = knowledge?.rca_report;
   const rcaStatus = rca?.status === 'confirmed' ? '已确认归档'
     : rca?.status === 'retracted' ? '已撤回' : '待验证';

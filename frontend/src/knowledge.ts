@@ -13,6 +13,7 @@ export type AuthorizedSource = {
 export type Evidence = {
   evidence_id: string;
   run_id: string;
+  tool?: string;
   args?: { source_id?: string };
   source: string;
   observation: string;
@@ -75,6 +76,12 @@ export type RunState = {
   updated_at: string;
   finished_at?: string | null;
   last_event_seq: number;
+};
+
+export const runStatusLabels: Record<RunState['status'], string> = {
+  queued: '服务端运行中', running: '服务端运行中', awaiting_approval: '等待审批', stopping: '服务端停止中',
+  completed: '已完成', limited: '预算停止', stopped: '已停止', cancelled: '已取消',
+  interrupted: '已中断', failed: '失败',
 };
 
 export type Knowledge = {
