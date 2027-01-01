@@ -23,6 +23,8 @@ from .storage import connect
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 MAX_SOURCE_LINES = 200_000
 MAX_SOURCE_COUNT = 4
+# 列目录和生成报告只需要元数据；避免每轮把多个 MiB 的日志正文一起读进内存。
+_SOURCE_METADATA = "source_id, investigation_id, display_name, sha256, byte_size, line_count, created_at"
 _SOURCE_ID = re.compile(r"^S-[0-9a-f]{32}$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _authorized_source_ids: ContextVar[frozenset[str]] = ContextVar(
@@ -135,7 +137,7 @@ def sources_for_investigation(investigation_id: str) -> list[dict]:
         return [
             _metadata(row)
             for row in db.execute(
-                "SELECT * FROM investigation_sources WHERE investigation_id=? ORDER BY rowid",
+                f"SELECT {_SOURCE_METADATA} FROM investigation_sources WHERE investigation_id=? ORDER BY rowid",
                 (investigation_id,),
             ).fetchall()
         ]
@@ -187,7 +189,7 @@ def source_prompt(source_ids: Sequence[str]) -> str:
         ensure_source_tables(db)
         for source_id in source_ids:
             row = db.execute(
-                "SELECT * FROM investigation_sources WHERE source_id=?", (source_id,)
+                f"SELECT {_SOURCE_METADATA} FROM investigation_sources WHERE source_id=?", (source_id,)
             ).fetchone()
             if row is not None:
                 rows.append(_metadata(row))

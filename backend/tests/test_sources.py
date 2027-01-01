@@ -81,3 +81,61 @@ def test_authorized_log_and_legacy_log_cannot_cross_scope(tmp_path, monkeypatch)
         )
     assert output.startswith("[来源 ID:")
     assert tool_level("read_authorized_log") == "read"
+
+
+@pytest.fixture
+def event_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVSENTINEL_DATA_DIR", str(tmp_path))
+    lines = [
+        '{"timestamp":"2026-12-16T04:00:59.999Z","request_id":"r1","trace_id":"t1"}',
+        '{"@timestamp":"2026-12-16T12:01:00+08:00","requestId":"r1","traceId":"t1"}',
+        '2026-12-16T04:01:59.001Z service=orders request_id=r10 trace_id=t10',
+        'ts=2026-12-16T04:02:00Z service=orders request_id=r1 trace_id=t2',
+        '2026-12-16T04:02:00.001Z service=orders request_id=r1 trace_id=t1',
+        '2026-12-16 04:01:00 request_id=r1 trace_id=t1',
+        '2026-12-16T04:01:01Z message="request_id=r1 trace_id=t1"',
+        '2026-12-16T04:01:01Z request_id=R1 trace_id=T1',
+        'no timestamp',
+    ]
+    source = register_sources("INV", [{"name": "access.jsonl", "content": "\n".join(lines)}])[0]
+    with source_scope([source["source_id"]]):
+        yield {"source_id": source["source_id"], "start": "2026-12-16T04:01:00Z",
+               "end": "2026-12-16T12:02:00+08:00"}
+
+
+def test_utc_and_exact_id_filters_run_before_keyword_search_context_and_truncation(event_source):
+    both = call_tool("read_authorized_log", event_source | {"request_id": "r1", "trace_id": "t1", "max_lines": 1})
+    assert len(both.splitlines()) == 2 and "     2: " in both and "已截断" not in both
+    one = call_tool("read_authorized_log", event_source | {"request_id": "r1", "keywords": ["orders"]})
+    assert [int(row.split(":")[0]) for row in one.splitlines()[1:]] == [2, 4]
+    trace = call_tool("read_authorized_log", event_source | {"trace_id": "t10"})
+    assert len(trace.splitlines()) == 2 and "     3: " in trace
+    assert call_tool("read_authorized_log", event_source | {"trace_id": "t"}).startswith("[未命中]")
+    clock = tools.read_authorized_log(event_source["source_id"], start="12:01", end="12:01")
+    assert "     2: " in clock and "     6: " not in clock and "no timestamp" in clock
+
+
+@pytest.mark.parametrize("bad", [
+    {"start": "04:00"}, {"end": "2026-12-16T04:00:59.999Z"}, {"end": "not-a-time"},
+    {"trace_id": "\n1: bad"}, {"request_id": "x" * 201}, {"max_lines": 0},
+])
+def test_bad_window_or_ids_are_observations(event_source, bad):
+    assert tools.read_authorized_log(**(event_source | bad)).startswith("[错误]")
+    assert call_tool("read_authorized_log", event_source | bad).startswith("[错误]")
+
+
+def test_large_log_filters_whole_fields_before_clipping_the_response(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVSENTINEL_DATA_DIR", str(tmp_path))
+    lines = [
+        '2026-12-16T04:00:00Z message="' + "x" * 1_000_000 + ' request_id=r1"',
+        r'2026-12-16T04:01:00Z request_id=r\1',
+        '2026-12-16T04:02:00Z request_id=r"1"',
+        *['2026-12-16T04:03:00Z request_id=r10'] * 5000,
+        '2026-12-16T04:04:00Z request_id="r1" trace_id=t2 message="quote: \\"ok\\""',
+    ]
+    source = register_sources("INV", [{"name": "logs.txt", "content": "\n".join(lines)}])[0]
+    with source_scope([source["source_id"]]):
+        result = tools.read_authorized_log(source["source_id"], request_id="r1")
+        assert len(result.splitlines()) == 2 and "5004: " in result and "trace_id=t2" in result
+        assert "已截断" in tools.read_authorized_log(source["source_id"])
+        assert tools.read_authorized_log(source["source_id"], start="15:00", end="14:00").startswith("[错误]")

@@ -5,6 +5,7 @@
 """
 from pathlib import Path
 
+from services.agent.log_events import filter_log_lines, full_sha
 from services.agent.source_store import get_source, has_authorized_sources
 
 # 故障靶场目录
@@ -61,8 +62,8 @@ def _search(lines: list[str], kw: list[str], max_lines: int) -> tuple[str, int] 
 
 
 def _search_numbered(
-    indexed_lines: list[tuple[int, str]], kw: list[str], max_lines: int
-) -> tuple[str, int] | None:
+    indexed_lines: list[tuple[int, str]], kw: list[str]
+) -> tuple[list[tuple[int, str]], int] | None:
     """在保留原始行号的日志片段中检索。"""
 
     hit: set[int] = set()
@@ -79,14 +80,7 @@ def _search_numbered(
                 hit.add(current)
     if not hit:
         return None
-    ordered = sorted(hit)
-    return (
-        _truncate(
-            [f"{indexed_lines[index][0]:>6}: {indexed_lines[index][1]}" for index in ordered],
-            max_lines,
-        ),
-        len(matched),
-    )
+    return [indexed_lines[index] for index in sorted(hit)], len(matched)
 
 
 def grep_logs(service: str, keywords: list[str], max_lines: int = MAX_LINES) -> str:
@@ -227,6 +221,8 @@ def read_authorized_log(
     start: str = "",
     end: str = "",
     max_lines: int = MAX_LINES,
+    request_id: str = "",
+    trace_id: str = "",
 ) -> str:
     """只读取当前调查明确授权的来源，并保留原文件行号。
 
@@ -235,39 +231,40 @@ def read_authorized_log(
     """
 
     try:
+        if type(max_lines) is not int or not 1 <= max_lines <= 200:
+            return "[错误] max_lines 必须为 1 到 200 的整数"
+        if any(not isinstance(value, str) or (value and (
+            not value.isprintable() or value.strip() != value or len(value) > 200
+        )) for value in (start, end, request_id, trace_id)):
+            return "[错误] 时间窗和关联 ID 须为最长 200 字符的单行文本"
         source = get_source(source_id)
         if source is None:
             return "[错误] source_id 不存在、未授权或格式无效，不能读取该来源"
-        raw_lines = source["content"].splitlines()
-        indexed = [
-            (index, line)
-            for index, line in enumerate(raw_lines, start=1)
-            if _in_window(line, start, end)
-        ]
+        indexed = filter_log_lines(source["content"].splitlines(), start, end, request_id, trace_id)
+        if not indexed and (request_id or trace_id):
+            return f"[未命中] 来源 ID: {source_id} 在指定范围内无精确匹配，请分别核对请求与 Trace ID 或扩大时间窗"
         kw = [item.lower() for item in (keywords or []) if isinstance(item, str)]
         if kw:
-            result = _search_numbered(indexed, kw, max_lines)
+            result = _search_numbered(indexed, kw)
             if result is None:
-                return (
+                return _truncate([
                     f"[未命中] 来源 ID: {source_id}（{source['name']}）在指定范围内"
                     f"未命中关键词 {keywords}，可换关键词或扩大时间窗"
-                )
-            snippet, score = result
+                ], 1)
+            indexed, score = result
         else:
             if not indexed:
-                return (
+                return _truncate([
                     f"[无日志] 来源 ID: {source_id}（{source['name']}）"
                     f"在时间窗 {start}~{end} 内无日志行"
-                )
-            snippet, score = _truncate(
-                [f"{index:>6}: {line}" for index, line in indexed], max_lines
-            ), 0
+                ], 1)
+            score = 0
         header = (
             f"[来源 ID: {source_id} | 文件: {source['name']} | "
             f"SHA-256: {source['sha256']} | 时间窗: {start or '-∞'}~{end or '+∞'} | "
             f"命中关键词: {score}/{len(kw)} | 总行数: {source['lines']}]"
         )
-        return f"{header}\n{snippet}"
+        return _truncate([header, *(f"{index:>6}: {line}" for index, line in indexed)], max_lines + 1)
     except Exception as exc:
         return f"[错误] 授权日志读取失败: {type(exc).__name__}: {str(exc)[:300]}"
 
@@ -331,12 +328,17 @@ def _git(args: list[str]) -> str:
     """在靶场仓库执行 git 命令，输出统一截断。不允许任意参数——白名单子命令。"""
     import subprocess
     try:
+        if not (REPO_DIR / ".git").exists():
+            # Git 会向上寻找仓库，缺少独立靶场时不能误把桌面项目当成业务代码。
+            return "[错误] 未找到独立的 order-service 靶场仓库"
         out = subprocess.run(
             ["git", "-C", str(REPO_DIR), *args],
             capture_output=True, text=True, timeout=10,
         )
     except subprocess.TimeoutExpired:
         return "[错误] git 命令超时"
+    except (OSError, UnicodeError) as exc:
+        return f"[错误] git 读取失败: {type(exc).__name__}"
     if out.returncode != 0:
         return f"[错误] git {' '.join(args)}: {out.stderr.strip()[:300]}"
     return out.stdout.strip()
@@ -353,20 +355,42 @@ def git_log(max_count: int = 10) -> str:
     return f"[git log 最近 {max_count} 条]\n{out or '(空仓库)'}"
 
 
-def git_show(commit: str, max_lines: int = 80) -> str:
-    """查看某次提交的具体改动：diff 内容。
-
-    拿到 commit hash 后看"这次提交到底改了什么"——对应 git show。
-    """
-    # 只接受 7~40 位 hex，防止注入其他 git 参数
-    if not commit or not all(c in "0123456789abcdef" for c in commit.lower()) or not (4 <= len(commit) <= 40):
-        return f"[错误] 非法 commit: {commit!r}，应为 4~40 位 hex（如 783f100）"
-    out = _git(["show", "--stat", commit])
-    diff = _git(["show", "--format=%h %s%n%b", commit])
+def git_show(commit: str, max_lines: int = 80, previous_sha: str | None = None) -> str:
+    """有上版部署记录时比较两个提交的树，支持跨提交发布和反向回滚。"""
+    if (not isinstance(commit, str) or not 4 <= len(commit) <= 40
+            or not all(c in "0123456789abcdef" for c in commit.lower())):
+        return "[错误] 非法 commit，应为 4~40 位 hex（如 783f100）"
+    if type(max_lines) is not int or max_lines < 1:
+        return "[错误] max_lines 必须为正整数"
+    flags = ["--no-ext-diff", "--no-textconv", "--no-color", "--stat", "--patch",
+             f"--unified={GIT_CONTEXT_LINES}"]
+    if previous_sha is not None:
+        previous, target = full_sha(previous_sha), full_sha(commit)
+        if not previous or not target:
+            return "[错误] 对比发布需要 previous_sha 和 commit 均为完整的 40 位提交 SHA"
+        # 拒绝标签、树对象或无法解析的对象；返回头只能使用 Git 解析出的提交身份。
+        resolved = _git(["rev-parse", f"{previous}^{{commit}}", f"{target}^{{commit}}"])
+        if resolved.startswith("[错误]"):
+            return resolved
+        if resolved.splitlines() != [previous, target]:
+            return "[错误] 发布基线或目标与实际提交不一致，请核对部署仓库和完整 SHA"
+        diff = _git(["diff", *flags, previous, target, "--"])
+        if diff.startswith("[错误]"):
+            return diff
+        if not diff:
+            return f"[未命中] {previous} → {target} 之间无文件差异，请核对配置和运行环境"
+        return _truncate([f"[git diff {previous}..{target}]", f"commit {target}",
+                          f"previous {previous}", *diff.splitlines()], max_lines + 1)
+    diff = _git([
+        "show", "--no-notes", *flags,
+        "--format=commit %H%nparents %P%ncommitted %cI%nsubject %s",
+        f"{commit.lower()}^{{commit}}", "--",
+    ])
     if diff.startswith("[错误]"):
         return diff
-    diff = _truncate(diff.splitlines(), max_lines)
-    return f"[git show {commit}]\n{out}\n\n{diff}"
+    if not diff.startswith(f"commit {commit.lower()}"):
+        return "[错误] 返回的 Git 提交与指定 SHA 不一致，请用 git_log 核对"
+    return _truncate([f"[git show {commit}]", *diff.splitlines()], max_lines + 1)
 
 
 TICKET_DIR = LAB_DIR / "tickets"   # 工单草稿落盘目录（write 级工具的副作用）

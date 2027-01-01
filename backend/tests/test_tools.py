@@ -7,7 +7,7 @@
 import pytest
 
 from services.agent import tools
-from services.agent.registry import TOOL_REGISTRY, tool_level
+from services.agent.registry import TOOL_REGISTRY, call_tool, tool_level
 
 
 @pytest.fixture
@@ -131,6 +131,7 @@ class TestSearchCode:
         assert out.startswith("[代码中未命中")
 
 
+@pytest.mark.usefixtures("lab_git")
 class TestGitTools:
     """对真实靶场仓库的冒烟测试（integration）。"""
 
@@ -147,6 +148,58 @@ class TestGitTools:
         out = tools.git_show("783f100")
         assert out.startswith("[git show 783f100]")
         assert "POOL_MAX" in out
+
+    def test_git_show_dispatch_preserves_full_identity_and_bounds_output(self):
+        out = call_tool("git_show", {"commit": "7F5EA33", "max_lines": 3})
+        assert "commit 7f5ea33c80b8a30ee4e23dc8988dc2790ab135f5" in out
+        assert "parents ee3ca4ee1fe2be94eecfd30ee430af964fc2dc31" in out
+        assert "committed " in out and "[已截断" in out
+        assert call_tool("git_show", {"commit": "7f5ea33", "max_lines": 0}).startswith("[错误]")
+
+    def test_release_diff_uses_both_recorded_commits_including_reverse_rollback(self):
+        previous = "ee3ca4ee1fe2be94eecfd30ee430af964fc2dc31"
+        current = "10ffdda843a340a7f257271bb6ac6e2265eb848c"
+        args = {"commit": current, "previous_sha": previous.upper()}
+        diff = call_tool("git_show", args)
+        assert diff.startswith(f"[git diff {previous}..{current}]\ncommit {current}\nprevious {previous}")
+        assert "+TTL = 30000.0" in diff and "+REQUEST_TIMEOUT_SECONDS = 0.05" in diff
+        reverse = call_tool("git_show", {"commit": previous, "previous_sha": current})
+        assert "-TTL = 30000.0" in reverse and "-REQUEST_TIMEOUT_SECONDS = 0.05" in reverse
+        assert "[已截断" in call_tool("git_show", args | {"max_lines": 2})
+        assert tools.git_show(current, previous_sha=current).startswith("[未命中]")
+
+    def test_release_diff_fails_closed_for_invalid_or_unresolvable_commits(self, monkeypatch):
+        current = "10ffdda843a340a7f257271bb6ac6e2265eb848c"
+        for bad in ("", current[:7], "HEAD", "0" * 40, "f" * 40, 5, []):
+            assert tools.git_show(current, previous_sha=bad).startswith("[错误]")
+            assert call_tool("git_show", {"commit": current, "previous_sha": bad}).startswith("[错误]")
+        assert tools.git_show("7f5ea33", previous_sha=current).startswith("[错误]")
+        monkeypatch.setattr(tools, "_git", lambda args: f"{current}\n{current}")
+        assert tools.git_show(current, previous_sha="a" * 40).startswith("[错误]")
+
+    def test_release_diff_has_character_limit_even_on_a_single_long_change(self, monkeypatch):
+        previous, current = "a" * 40, "b" * 40
+        monkeypatch.setattr(tools, "_git", lambda args: f"{previous}\n{current}" if args[0] == "rev-parse"
+                            else "+" + "x" * 4100)
+        output = tools.git_show(current, previous_sha=previous)
+        assert len(output) < 4100 and "[已截断" in output
+
+    def test_missing_repo_never_inherits_the_desktop_checkout(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(tools, "REPO_DIR", tmp_path)
+        assert tools.git_show("7f5ea33").startswith("[错误]")
+        assert tools.git_log().startswith("[错误]")
+
+    def test_bad_direct_inputs_and_io_errors_are_observations(self, monkeypatch):
+        import subprocess
+
+        def unavailable(*args, **kwargs):
+            raise OSError("git unavailable")
+
+        monkeypatch.setattr(subprocess, "run", unavailable)
+        for value in (1, None, [], "7f5ea33"):
+            assert tools.git_show(value).startswith("[错误]")
+        assert tools.git_show("7f5ea33", None).startswith("[错误]")
+        assert tools.git_show("7f5ea33", 0).startswith("[错误]")
 
 
 class TestDraftTicket:

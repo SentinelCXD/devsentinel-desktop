@@ -77,11 +77,19 @@ class ReadAuthorizedLogArgs(BaseModel):
     )
     start: str = Field(
         default="",
-        description="时间窗起点，如 15:00 或 2026-11-08 15:00:11；留空不限。",
+        description="含起点。优先传带时区 ISO 时间如 2026-11-08T15:00:11Z，仅匹配带时区记录。15:00 或 2026-11-08 15:00:11 按原文时钟筛选。查窗口前部署时留空。",
     )
     end: str = Field(
         default="",
-        description="时间窗终点，格式同 start；留空不限。",
+        description="含终点；格式与 start 一致，不混用有无时区的时间。留空不限。",
+    )
+    request_id: str = Field(
+        default="", max_length=200,
+        description="精确匹配 JSONL 或 key=value 的 request_id/requestId，区分大小写，不搜消息正文。未命中可留空改查 Trace。",
+    )
+    trace_id: str = Field(
+        default="", max_length=200,
+        description="精确匹配 trace_id/traceId。与 request_id 同时传入时要求同一行命中两者；补查上下游时只传一个 ID。",
     )
     max_lines: int = Field(
         default=50,
@@ -146,24 +154,33 @@ class GitLogArgs(BaseModel):
         description=(
             "最多查看的提交历史条数限制（默认 10 条，上限为 30 条）。"
             "【防超载机制】用于控制 git_log 的返回广度，即使传入大于 30 的值也强制截断为 30 条。"
-            "若 10 条内未找到语义相关的嫌疑提交，可适当调大此值；若 30 条全看完了仍无头绪，说明故障与近期代码变更无关，应立刻切换至日志或代码搜索工具。"
+            "未找到相关提交可适当调大，仍未命中就补查部署日志。历史列表不证明上线，也不能排除其他发布。"
         )
     )
 
 class GitShowArgs(BaseModel):
-    """git_show 的入参：看某次提交的具体改动与元信息。"""
+    """单次提交或部署前后两个版本的差异。"""
 
     commit: str = Field(
         description=(
             "目标 commit 的 hash 值（必须是 4 到 40 位的十六进制字符串，如 783f100），"
-            "【严禁事项】绝不支持 HEAD~1、分支名或相对路径等写法，必须从 git_log 的返回结果中获取真实 hash。"
-            "【核心原则】切忌盲目只看 git_log 的第一条！当某条历史提交的 Message 与故障现象语义相关时，"
-            "必须传入该条提交的 hash 来查看其具体的改动明细。"
+            "使用靶场 git_log 中的 hash 或同一服务部署日志中的完整 SHA；不支持 HEAD~1、分支名或路径。"
+            "未命中时核对服务、仓库和版本，不要改用最近一次提交代替部署版本。"
         )
     )
 
+    previous_sha: str | None = Field(
+        default=None,
+        pattern=r"^[a-fA-F0-9]{40}$",
+        description=(
+            "对比整次发布或回滚时，填同一部署记录中明确给出的上版 previous_sha，"
+            "此时 commit 也必须是完整的 40 位目标 SHA。未知时省略，仅查看单次提交，"
+            "不要推测上版；未命中时核对仓库和两个部署版本。"
+        ),
+    )
     max_lines: int = Field(
         default=80,
+        ge=1,
         description=(
             "单次最多返回的 diff 代码行数限制（默认 80 行）。"
             "【防截断机制】若返回结果包含 '已截断' 提示且关键改动未看全，可适当调大此值；"
@@ -275,10 +292,9 @@ TOOL_REGISTRY: dict[str, dict] = {
         "func": git_show,
         "args_model": GitShowArgs,
         "description": (
-            "查看某次提交的完整 diff（代码变更明细）。"
-            "【使用时机】必须在通过 git_log 拿到提交历史后配合使用。"
-            "【核心原则】切忌盲目只看最显眼的第一条提交！当某条提交的 Message（如涉及重构、配置调整或底层逻辑变更）与当前故障现象在语义上相关时，"
-            "必须立即调用此工具查看其具体的改动行，锁定嫌疑代码。"
+            "查看 order-service 靶场的提交与受限 diff。核对发布时优先查部署记录中的 SHA。"
+            "已知上版时应比较上版到目标的差异，否则检查父提交。"
+            "单个提交不能代表跨多次提交的发布差异，提交时间不能代替部署时间。"
         )
     },
     "load_skill": {

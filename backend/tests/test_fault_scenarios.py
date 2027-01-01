@@ -1,19 +1,11 @@
 """场景材料必须能从主仓库携带的Git历史恢复，避免依赖作者本机靶场。"""
 
 import shutil
-import subprocess
 
 import pytest
 
 from experiments.check_fault_scenarios import LAB, check
 from services.agent import tools
-
-
-@pytest.fixture(scope="module")
-def restored_repo(tmp_path_factory):
-    repo = tmp_path_factory.mktemp("fault-fixture") / "order-service"
-    subprocess.run(["git", "clone", "--quiet", str(LAB / "fixtures/order-service.bundle"), str(repo)], check=True)
-    return repo
 
 
 @pytest.fixture(scope="module")
